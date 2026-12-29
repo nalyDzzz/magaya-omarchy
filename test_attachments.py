@@ -1,9 +1,11 @@
 """Offline tests for the attachment channel. No remote services or viewers."""
 from pathlib import Path
+import io
 import socket
 import struct
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import attachments
@@ -11,6 +13,19 @@ import attachments
 
 def frame(op, body=b""):
     return struct.pack("<IHH", op, 8 + len(body), 0) + body
+
+
+def office_file(word=False, macro=False):
+    data = io.BytesIO()
+    main = "word/document.xml" if word else "xl/workbook.xml"
+    kind = "wordprocessingml.document" if word else "spreadsheetml.sheet"
+    with zipfile.ZipFile(data, "w") as output:
+        output.writestr(main, "<root/>")
+        output.writestr("[Content_Types].xml", f'<Types><Override PartName="/{main}" '
+                        f'ContentType="application/vnd.openxmlformats-officedocument.{kind}.main+xml"/></Types>')
+        if macro:
+            output.writestr("xl/vbaProject.bin", b"placeholder")
+    return data.getvalue()
 
 
 class ViewTests(unittest.TestCase):
@@ -47,6 +62,45 @@ class ViewTests(unittest.TestCase):
                 self.assertEqual(send(packet), 0)
             self.assertNotEqual(send(frame(4, b"x.pdf")), 0)
             gio.assert_not_called()
+
+    def test_office_views(self):
+        for suffix in (".xlsx", ".docx"):
+            with self.subTest(suffix=suffix), patch("attachments.subprocess.run") as gio:
+                gio.return_value.returncode = 0
+                name = ("../../example file" + suffix.upper()).encode()
+                data = office_file(word=suffix == ".docx")
+                for packet in (frame(1, name), frame(2, data[:20]), frame(2, data[20:]),
+                               frame(3), frame(4, name)):
+                    self.assertEqual(self.receiver.process(packet), 0)
+                path = Path(gio.call_args.args[0][2])
+                self.assertEqual(path.parent, self.folder)
+                self.assertEqual(path.suffix, suffix)
+                self.assertEqual(path.read_bytes(), data)
+                self.assertFalse(path.stat().st_mode & 0o222)
+                path.chmod(0o600)
+
+    def test_invalid_office_files_never_launch(self):
+        for name, data in ((b"x.docx", office_file()), (b"x.xlsx", office_file(word=True)),
+                           (b"x.xlsm", office_file()), (b"x.xlsx", office_file(macro=True)),
+                           (b"x.docx", b"%PDF-"), (b"x.xlsx", b"PK\x03\x04bad"),
+                           (b"x.desktop", office_file()), (b"x.xlsx", b"not a workbook")):
+            with self.subTest(name=name), patch("attachments.subprocess.run") as gio:
+                for packet in (frame(1, name), frame(2, data), frame(3)):
+                    self.assertEqual(self.receiver.process(packet), 0)
+                self.assertNotEqual(self.receiver.process(frame(4, name)), 0)
+                gio.assert_not_called()
+
+    def test_office_download(self):
+        body = b'filename="sample.docx" url="https://demo.blob.core.windows.net/word"'
+        with patch("attachments.download") as download, patch("attachments.subprocess.run") as gio:
+            gio.return_value.returncode = 0
+            download.side_effect = lambda url, output: output.write(office_file(word=True))
+            self.assertEqual(self.receiver.process(frame(25, body)), 0)
+            path = Path(gio.call_args.args[0][2])
+            self.assertEqual(path.suffix, ".docx")
+            path.chmod(0o600)
+            self.assertNotEqual(self.receiver.process(frame(25, body.replace(b".docx", b".docm"))), 0)
+            download.assert_called_once()
 
     def test_export(self):
         exchange = self.folder / "Exchange"

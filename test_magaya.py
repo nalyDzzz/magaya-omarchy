@@ -11,6 +11,7 @@ import zipfile
 
 import magaya
 import desktop
+import attachments
 
 
 PROFILE = """remoteapplicationmode:i:1
@@ -159,16 +160,16 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 desktop.keyring("lookup", self.route, "sample")
 
-    def test_pdf_exports(self):
+    def test_document_exports(self):
         doc = self.home / "file.PDF"
         doc.touch()
-        self.assertFalse(desktop.pdf_exports(self.home))
+        self.assertFalse(desktop.document_exports(self.home))
         doc.write_bytes(b"not a PDF")
-        self.assertFalse(desktop.valid_pdf(doc))
-        before = desktop.pdf_exports(self.home)
+        self.assertFalse(attachments.valid_document(doc))
+        before = desktop.document_exports(self.home)
         doc.write_bytes(b"%PDF-1.4\nexample")
-        self.assertTrue(desktop.valid_pdf(doc))
-        self.assertNotEqual(before[doc], desktop.pdf_exports(self.home)[doc])
+        self.assertTrue(attachments.valid_document(doc))
+        self.assertNotEqual(before[doc], desktop.document_exports(self.home)[doc])
         self.assertEqual(set(before), {doc})
 
     def test_launch_with_stub_client(self):

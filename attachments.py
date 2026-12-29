@@ -1,4 +1,4 @@
-"""PDF-only receiver for the Magaya RemoteApp dynamic channels."""
+"""Local document viewing and export for Magaya RemoteApp dynamic channels."""
 
 import http.client
 import os
@@ -14,17 +14,25 @@ import tempfile
 import threading
 import time
 from urllib.parse import urlsplit
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
 
 
 PLUGIN = Path("/usr/lib/freerdp3/libmgview-client.so")
 MAX_FILE = 64 * 1024 * 1024
 MAX_SESSION = 512 * 1024 * 1024
+LABELS = {".pdf": "PDF", ".xlsx": "Excel workbook", ".docx": "Word document"}
+OFFICE_PARTS = {
+    ".xlsx": ("xl/workbook.xml", "spreadsheetml.sheet"),
+    ".docx": ("word/document.xml", "wordprocessingml.document"),
+}
 
 
 def trace(*items):
     if os.environ.get("MAGAYA_VIEW_DEBUG") == "1":
         try:
-            print("PDF channel:", *items, flush=True)
+            print("Attachment channel:", *items, flush=True)
         except OSError:
             pass
 
@@ -100,15 +108,56 @@ def download(url, output):
         conn.close()
 
 
+def valid_document(path):
+    """Check the selected format before handing a local file to the desktop."""
+    suffix = path.suffix.lower()
+    try:
+        if (suffix not in LABELS or path.parent.is_symlink() or path.is_symlink()
+                or not path.is_file() or path.stat().st_size > MAX_FILE):
+            return False
+        with path.open("rb") as stream:
+            header = stream.read(5)
+            if suffix == ".pdf":
+                return header == b"%PDF-"
+            if not header.startswith(b"PK\x03\x04"):
+                return False
+            # Inspect the package without extracting any remote file paths.
+            with zipfile.ZipFile(stream) as package:
+                main, kind = OFFICE_PARTS[suffix]
+                entries = package.infolist()
+                if (len(entries) > 10000 or sum(i.file_size for i in entries) > 512 * 1024**2
+                        or len({i.filename for i in entries}) != len(entries)
+                        or any(i.flag_bits & 1 or "vba" in i.filename.lower() or
+                               "/macrosheets/" in i.filename.lower() for i in entries)
+                        or not package.getinfo(main).file_size
+                        or package.getinfo("[Content_Types].xml").file_size > 1024**2):
+                    return False
+                content = package.read("[Content_Types].xml")
+                if b"<!DOCTYPE" in content or b"\0" in content:
+                    return False
+                types = ET.fromstring(content)
+                expected = f"application/vnd.openxmlformats-officedocument.{kind}.main+xml"
+                found = []
+                for element in types:
+                    mime = element.get("ContentType", "")
+                    if any(token in mime.lower() for token in ("macro", "vba", "activex")):
+                        return False
+                    if element.get("PartName") == "/" + main:
+                        found.append(mime)
+                return found == [expected]
+    except (OSError, KeyError, ValueError, RuntimeError, ET.ParseError, zipfile.BadZipFile,
+            zlib.error, EOFError, LookupError):
+        return False
+
+
 def show(path):
-    with path.open("rb") as stream:
-        if stream.read(5) != b"%PDF-":
-            raise ValueError("Invalid PDF")
+    if not valid_document(path):
+        raise ValueError("Invalid or unsupported attachment")
     path.chmod(0o400)
     result = subprocess.run(["gio", "open", str(path)], timeout=5,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if result.returncode:
-        raise ValueError("PDF viewer unavailable")
+        raise ValueError("Document viewer unavailable")
 
 
 class Receiver:
@@ -126,11 +175,13 @@ class Receiver:
             self.stream = None
         self.name = self.ready = None
 
-    def create(self):
+    def create(self, suffix):
         # No remote path is ever used to open a local file.
-        if sum(file.stat().st_size for file in self.folder.glob("*.pdf")) + MAX_FILE > MAX_SESSION:
+        if sum(file.stat().st_size for file in self.folder.glob("Magaya-*")) + MAX_FILE > MAX_SESSION:
             raise ValueError("Session limit reached")
-        return tempfile.NamedTemporaryFile(dir=self.folder, prefix="Magaya-", suffix=".pdf",
+        # Unrecognized transfers may be exported but cannot reach a viewer.
+        return tempfile.NamedTemporaryFile(dir=self.folder, prefix="Magaya-",
+                                           suffix=suffix if suffix in LABELS else ".part",
                                            delete=False)
 
     def process(self, packet):
@@ -156,7 +207,7 @@ class Receiver:
         if op == 1:  # start a streamed file
             self.reset()
             self.name = data.partition(b"\0")[0]
-            self.stream = self.create()
+            self.stream = self.create(Path(self.name.decode("cp1252", "replace")).suffix.lower())
             return 0
         if op == 2 and self.stream:
             if self.stream.tell() + len(data) > MAX_FILE:
@@ -185,9 +236,10 @@ class Receiver:
             return 0
         if op == 25:  # ViewFile
             name, url = fields(data)
-            if not name.lower().endswith(".pdf"):
+            suffix = Path(name).suffix.lower()
+            if suffix not in LABELS:
                 return 50
-            with self.create() as output:
+            with self.create(suffix) as output:
                 download(url, output)
             show(Path(output.name))
             return 0

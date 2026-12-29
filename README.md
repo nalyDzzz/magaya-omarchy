@@ -25,7 +25,7 @@ To change the saved password, open **Magaya Settings**, enter the new password a
 
 **Share clipboard** starts on and remembers your last choice. With it enabled, Omarchy and the remote Magaya session can read each other's clipboard. File copy is disabled. Turn sharing off before signing in if you handle sensitive clipboard content. The settings apply to the next connection. VirtualBox Windows host clipboard settings are independent and remain disabled in the lab.
 
-## Open a PDF directly
+## Open PDFs, Excel workbooks and Word documents
 
 The test VM already has the add-in. For a new Arch installation, build the add-in from the source in the same trusted launcher archive. Run these commands once from the directory containing the archive, then reconnect from **Magaya Explorer**. Only the final install command for the compiled library needs elevation after installing the build tools.
 
@@ -44,17 +44,25 @@ sudo pacman -S --needed gcc pkgconf
 )
 ```
 
-Select a PDF in **Attachments** and click **View**. The desktop launcher opens a read-only temporary copy with the default Linux PDF handler. Check that handler with `xdg-mime query default application/pdf`. On a normal disconnect the launcher removes the session directory. The viewer may retain recent document history. Use **Export** to keep a copy.
+Select a document in **Attachments** and click **View**. The launcher opens a temporary read-only copy using the default Linux app for its format. On a normal disconnect the launcher removes the session directory. The viewer may retain recent document history. Use **Export** to keep a copy. Changes to a local copy do not update a shipment.
 
-**View PDFs locally** defaults on when the add-in is installed. It allows the remote session to open PDFs without further confirmation. The launcher accepts transfers up to 64 MiB each and checks the PDF header. Only open trusted documents. Other file types, uploads, mail, remote program launches and arbitrary URLs are unsupported. If another Magaya feature needs the previous behavior, turn off **View PDFs locally** in **Magaya Settings**, save, then reconnect.
+| Format | Tested app in Omarchy |
+| --- | --- |
+| PDF | GNOME Papers |
+| Excel workbook (.xlsx) | LibreOffice Calc |
+| Word document (.docx) | LibreOffice Writer |
+
+If you need Office viewers on a new installation, run `sudo pacman -S --needed libreoffice-fresh`. The **View attachments locally** switch in **Magaya Settings** lets the remote session open these file types without further confirmation. It defaults on when the add-in is installed. Changes apply on the next connection.
+
+The launcher accepts transfers up to 64 MiB each. It checks PDF headers and the package structure of Office files. These checks do not guarantee a document is safe. Only open trusted attachments. Legacy .xls and .doc, macro-enabled and encrypted Office files are unsupported by **View**. For a different file type, try **Export**. If a workflow needs the original remote dialog, turn off local viewing, save and reconnect.
 
 ## Export a copy
 
 Enable **Attachment folder** in **Magaya Settings**, save and reconnect once. This gives the remote session read/write access to `~/Magaya-Exchange` only. Keep unrelated files out of this folder. Exported copies remain there until you move or delete them.
 
-1. In **Attachments**, select the PDF and choose **Export**. With local viewing enabled, the tested workflow saves directly to the exchange folder and adds a number if the filename is already in use.
+1. In **Attachments**, select a document and choose **Export**. With local viewing enabled, the tested workflow saves directly to the exchange folder and adds a number if the filename is already in use.
 2. If you disabled local viewing or have no add-in, choose **This PC → Exchange on your computer** in the remote Save As dialog (the computer name varies). Keep the extension and click **Save** in the top level of that folder.
-3. Choose **Open PDF** in the prompt or open **Magaya Attachments** from the Omarchy menu later.
+3. For supported documents, choose **Open** in the prompt or open **Magaya Attachments** from the Omarchy menu later.
 
 ## Troubleshooting
 

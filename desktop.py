@@ -68,14 +68,14 @@ def validate_password(password):
         raise ValueError("Enter a single-line cloud password.")
 
 
-def pdf_exports(folder):
+def document_exports(folder):
     """Track completed local exports without opening anything automatically."""
     result = {}
     if folder.is_symlink():
         return result
     try:
         for path in folder.iterdir():
-            if path.suffix.lower() != ".pdf" or path.is_symlink() or not path.is_file():
+            if path.suffix.lower() not in attachments.LABELS or path.is_symlink() or not path.is_file():
                 continue
             stat = path.stat()
             if stat.st_size:
@@ -85,19 +85,13 @@ def pdf_exports(folder):
     return result
 
 
-def valid_pdf(path):
-    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
-        return False
-    with path.open("rb") as stream:
-        return stream.read(5) == b"%PDF-"
-
-
-def offer_pdf(app, Gtk, path):
+def offer_document(app, Gtk, path):
+    kind = attachments.LABELS[path.suffix.lower()]
     prompt = Gtk.Window(application=app, title="Magaya Attachments", resizable=False)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
                   margin_top=20, margin_bottom=20, margin_start=24, margin_end=24)
     prompt.set_child(box)
-    title = Gtk.Label(label="PDF saved to Magaya-Exchange")
+    title = Gtk.Label(label=f"{kind} saved to Magaya-Exchange")
     title.add_css_class("heading")
     box.append(title)
     label = Gtk.Label(label=path.name, max_width_chars=48, wrap=True)
@@ -107,13 +101,13 @@ def offer_pdf(app, Gtk, path):
     dismiss = Gtk.Button(label="Close")
     dismiss.connect("clicked", lambda *_: prompt.close())
     actions.append(dismiss)
-    view = Gtk.Button(label="Open PDF")
+    view = Gtk.Button(label=f"Open {kind}")
     view.add_css_class("suggested-action")
     actions.append(view)
 
-    def open_pdf(*_):
+    def open_document(*_):
         try:
-            if valid_pdf(path):
+            if attachments.valid_document(path):
                 subprocess.Popen(["gio", "open", str(path)])
                 prompt.close()
                 return
@@ -121,7 +115,7 @@ def offer_pdf(app, Gtk, path):
             pass
         title.set_text("Check the file in Magaya Attachments.")
 
-    view.connect("clicked", open_pdf)
+    view.connect("clicked", open_document)
     prompt.present()
     dismiss.grab_focus()
 
@@ -212,8 +206,8 @@ def run(archive, route, get_command, client_environment, settings=False):
         exchange = Adw.SwitchRow(title="Attachment folder", active=files,
                                     subtitle="Share only ~/Magaya-Exchange read/write")
         sharing.add(exchange)
-        viewer = Adw.SwitchRow(title="View PDFs locally", active=view,
-                               subtitle="Open PDF requests from Magaya in your default app")
+        viewer = Adw.SwitchRow(title="View attachments locally", active=view,
+                               subtitle="Open PDF, XLSX and DOCX in your default apps")
         if attachments.PLUGIN.is_file():
             sharing.add(viewer)
         box.append(sharing)
@@ -275,19 +269,19 @@ def run(archive, route, get_command, client_environment, settings=False):
                 secret.set_text("")
             win.set_visible(False)
             folder = Path.home() / "Magaya-Exchange"
-            seen = pdf_exports(folder) if use_files else {}
+            seen = document_exports(folder) if use_files else {}
             pending = {}
 
             def finished():
                 status = child.poll()
                 if status is None:
                     if use_files:
-                        current = pdf_exports(folder)
+                        current = document_exports(folder)
                         for path, stamp in current.items():
                             if seen.get(path) == stamp and pending.pop(path, None) == stamp:
                                 try:
-                                    if valid_pdf(path):
-                                        offer_pdf(app, Gtk, path)
+                                    if attachments.valid_document(path):
+                                        offer_document(app, Gtk, path)
                                 except OSError:
                                     pass
                             elif seen.get(path) != stamp:
