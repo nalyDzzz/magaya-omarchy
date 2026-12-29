@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import pdfview
+import attachments
 
 
 def frame(op, body=b""):
@@ -18,12 +18,12 @@ class ViewTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
-        self.receiver = pdfview.Receiver(self.folder)
+        self.receiver = attachments.Receiver(self.folder)
         self.addCleanup(self.receiver.reset)
 
     def test_stream(self):
         send = self.receiver.process
-        with patch("pdfview.subprocess.run") as gio:
+        with patch("attachments.subprocess.run") as gio:
             gio.return_value.returncode = 0
             for packet in (frame(1, b"../other.pdf\0"), frame(2, b"%PDF-"), frame(2, b"1.7"),
                            frame(3), frame(4, b"../other.pdf\0")):
@@ -39,7 +39,7 @@ class ViewTests(unittest.TestCase):
 
     def test_rejections(self):
         send = self.receiver.process
-        with patch("pdfview.subprocess.run") as gio:
+        with patch("attachments.subprocess.run") as gio:
             for packet in (b"abc", frame(4) + b"junk", frame(2, b"orphan"), frame(3),
                            frame(6), frame(7), frame(21), frame(25, b"bad")):
                 self.assertNotEqual(send(packet), 0)
@@ -53,7 +53,7 @@ class ViewTests(unittest.TestCase):
         exchange.mkdir()
         dialog = frame(14, b'mode=save filename="report 1.pdf"\0')
         self.assertNotEqual(self.receiver.process(dialog), 0)
-        receiver = pdfview.Receiver(self.folder, exchange)
+        receiver = attachments.Receiver(self.folder, exchange)
         self.addCleanup(receiver.reset)
         self.assertNotEqual(receiver.process(frame(14, b'mode=open')), 0)
         self.assertEqual(receiver.process(dialog), 0)
@@ -68,18 +68,18 @@ class ViewTests(unittest.TestCase):
         self.assertEqual((exchange / "report 1 (1).pdf").read_bytes(), b"%PDF-test")
 
     def test_download_scope(self):
-        with patch("pdfview.http.client.HTTPSConnection") as connection:
+        with patch("attachments.http.client.HTTPSConnection") as connection:
             for url in ("file:///tmp/demo", "http://demo.blob.core.windows.net/x",
                         "https://demo.blob.core.windows.net@evil.example/x",
                         "https://demo.blob.core.windows.net.example/x",
                         "https://127.0.0.1/x", "https://evil.example/x"):
                 with self.assertRaises(ValueError):
-                    pdfview.download(url, None)
+                    attachments.download(url, None)
             connection.assert_not_called()
 
     def test_url(self):
         body = b'filename="test 1.pdf" url="https://demo.blob.core.windows.net/abc/file?k=a=b"\0'
-        with patch("pdfview.http.client.HTTPSConnection") as client, patch("pdfview.show") as show:
+        with patch("attachments.http.client.HTTPSConnection") as client, patch("attachments.show") as show:
             conn = client.return_value
             response = conn.getresponse.return_value
             response.status = 200
@@ -96,7 +96,7 @@ class ViewTests(unittest.TestCase):
                          "Linux socket required")
     def test_bridge(self):
         cmd, env = [], {}
-        bridge = pdfview.Bridge(self.folder, cmd, env)
+        bridge = attachments.Bridge(self.folder, cmd, env)
         self.addCleanup(bridge.close)
         with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as conn:
             conn.settimeout(2)

@@ -99,7 +99,7 @@ def build(profile, output):
         with zipfile.ZipFile(archive, "w") as bundle:
             bundle.writestr("__main__.py", Path(__file__).read_bytes())
             bundle.writestr("desktop.py", Path(__file__).with_name("desktop.py").read_bytes())
-            bundle.writestr("pdfview.py", Path(__file__).with_name("pdfview.py").read_bytes())
+            bundle.writestr("attachments.py", Path(__file__).with_name("attachments.py").read_bytes())
             bundle.writestr("mgview.c", Path(__file__).with_name("mgview.c").read_bytes())
             bundle.writestr("magaya-explorer.svg", Path(__file__).with_name("magaya-explorer.svg").read_bytes())
             bundle.writestr("route.json", json.dumps(route))

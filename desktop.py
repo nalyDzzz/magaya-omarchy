@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-import pdfview
+import attachments
 
 
 def gtk_modules():
@@ -209,12 +209,12 @@ def run(archive, route, get_command, client_environment, settings=False):
         clipboard = Adw.SwitchRow(title="Share clipboard", active=share,
                                   subtitle="Copy and paste both ways, except files")
         sharing.add(clipboard)
-        attachments = Adw.SwitchRow(title="Attachment folder", active=files,
+        exchange = Adw.SwitchRow(title="Attachment folder", active=files,
                                     subtitle="Share only ~/Magaya-Exchange read/write")
-        sharing.add(attachments)
+        sharing.add(exchange)
         viewer = Adw.SwitchRow(title="View PDFs locally", active=view,
                                subtitle="Open PDF requests from Magaya in your default app")
-        if pdfview.PLUGIN.is_file():
+        if attachments.PLUGIN.is_file():
             sharing.add(viewer)
         box.append(sharing)
         message = Gtk.Label(wrap=True, max_width_chars=41, visible=False)
@@ -239,7 +239,7 @@ def run(archive, route, get_command, client_environment, settings=False):
                 return error("FreeRDP 3 and a running XWayland display are required.")
             enabled = clipboard.get_active()
             use_keyring = auto.get_active()
-            use_files = attachments.get_active()
+            use_files = exchange.get_active()
             use_view = viewer.get_active()
             bridge = None
             tmp = tempfile.TemporaryDirectory()
@@ -262,8 +262,8 @@ def run(archive, route, get_command, client_environment, settings=False):
                     tmp.cleanup()
                     win.close()
                     return
-                if use_view and pdfview.PLUGIN.is_file():
-                    bridge = pdfview.Bridge(tmp.name, cmd, env,
+                if use_view and attachments.PLUGIN.is_file():
+                    bridge = attachments.Bridge(tmp.name, cmd, env,
                                             Path.home() / "Magaya-Exchange" if use_files else None)
                 child = start_session(cmd, password, env)
             except (ValueError, OSError) as exc:

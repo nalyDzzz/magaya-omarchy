@@ -108,7 +108,7 @@ The gateway supplied the GoDaddy DV R1v1 certificate but the guest needed the R1
 
 ## Refresh the route on Windows
 
-Keep both supplied `.crt` files, `desktop.py`, `pdfview.py`, `mgview.c` and `magaya-explorer.svg` alongside `magaya.py`. After a successful launch in the official app, run the following from the source folder in PowerShell. It replaces the local package. Transfer the new file and run `--install` again to update the menu copy. Rebuild the add-in if its source changes.
+Keep both supplied `.crt` files, `desktop.py`, `attachments.py`, `mgview.c` and `magaya-explorer.svg` alongside `magaya.py`. After a successful launch in the official app, run the following from the source folder in PowerShell. It replaces the local package. Transfer the new file and run `--install` again to update the menu copy. Rebuild the add-in if its source changes.
 
 ```powershell
 $profiles = @(Get-ChildItem "$env:APPDATA\Magaya Cloud" -Filter 'cpub-ExpExpl-*.rdp')
