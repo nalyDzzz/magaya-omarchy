@@ -1,4 +1,4 @@
-"""Local document viewing and export for Magaya RemoteApp dynamic channels."""
+"""Local document viewing, export and uploads for Magaya RemoteApp channels."""
 
 import http.client
 import json
@@ -10,6 +10,7 @@ import shutil
 import socket
 import socketserver
 import struct
+import stat
 import subprocess
 import tempfile
 import threading
@@ -275,16 +276,186 @@ class Receiver:
         return 50  # ERROR_NOT_SUPPORTED
 
 
+def message(op, body=b""):
+    return struct.pack("<IHH", op, len(body) + 8, 0) + body
+
+
+def snapshot(path):
+    """Read only an explicit local selection. Never resolve a server-supplied path."""
+    path = Path(path)
+    if (not path.is_absolute() or path.is_symlink() or not path.is_file()
+            or path.name.startswith((".", " ")) or path.name.endswith((" ", "."))
+            or re.search(r'[\x00-\x1f<>:"/\\|?*]', path.name)
+            or re.match(r"^(con|prn|aux|nul|com\d|lpt\d)(\.|$)", path.name, re.I)
+            or len(path.name) > 160):
+        raise ValueError("Choose a regular file with a Windows-compatible name.")
+    try:
+        name = path.name.encode("cp1252") + b"\0"
+    except UnicodeError:
+        raise ValueError("Rename the file using Western European characters.") from None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags | getattr(os, "O_BINARY", 0)), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_FILE:
+            raise ValueError("Choose a nonempty file up to 64 MiB.")
+        data = stream.read(info.st_size + 1)
+        if len(data) != info.st_size or os.fstat(stream.fileno()).st_mtime_ns != info.st_mtime_ns:
+            raise ValueError("The file changed. Try again.")
+    return name, data
+
+
+class Upload:
+    """A single, short-lived offer bound to the active attachment channel."""
+    def __init__(self, send, notify):
+        self.send = send
+        self.notify = notify
+        self.lock = threading.Lock()
+        self.pending = None
+        self.active = False
+
+    def activate(self, active):
+        with self.lock:
+            self.active = active
+            self.pending = None
+        self.notify(self, "open" if active else "close")
+
+    def offer(self, path):
+        with self.lock:
+            if not self.active or self.pending:
+                return
+            token = object()
+            self.pending = (token, None)
+        try:
+            selection = snapshot(path)
+            with self.lock:
+                if not self.pending or self.pending[0] is not token:
+                    return
+                self.pending = (token, selection)
+                name, data = selection
+                self.send(message(11, struct.pack("<I", len(data)) + name))
+            timer = threading.Timer(60, self.expire, args=(token,))
+            timer.daemon = True
+            timer.start()
+        except (OSError, ValueError) as exc:
+            self.expire(token, str(exc) if isinstance(exc, ValueError) else "Could not send file.")
+
+    def expire(self, token, reason="No response. Check Magaya before retrying."):
+        with self.lock:
+            if not self.pending or self.pending[0] is not token:
+                return
+            self.pending = None
+        self.notify(self, reason)
+
+    def answer(self, op):
+        with self.lock:
+            if not self.pending or not self.pending[1]:
+                return 50
+            _, (name, data) = self.pending
+            self.pending = None
+        self.send(struct.pack("<BI", op, 0))
+        if op == 13:
+            self.notify(self, "Cancelled")
+            return 0
+        self.send(message(1, name))
+        for offset in range(0, len(data), 10240):
+            self.send(message(2, data[offset:offset + 10240]))
+        self.send(message(3))
+        self.notify(self, "Sent • Check the attachment list")
+        return 0
+
+
+# FreeRDP asks for the shortcuts of interest at startup. "key-local" consumes
+# the key. A nonzero result from the returned command passes it through.
+# Never put a file name or clipboard contents in the command or the response.
+PASTE_ACTION = '''#!/usr/bin/python -I
+import os
+import socket
+import sys
+
+def handle():
+    if sys.argv[1:] == ["key"]:
+        return "ctrl+v"
+    if sys.argv[1:] != ["key", "ctrl+v"]:
+        return "none"
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as conn:
+            conn.settimeout(1)
+            conn.connect(os.environ["MAGAYA_VIEW_SOCKET"])
+            conn.sendall(b"V")
+            if conn.recv(1) == b"1":
+                return "key-local"
+    except (OSError, KeyError):
+        pass
+    return "/usr/bin/false"
+
+print(handle())
+'''
+
+
+def copied_files():
+    """Only request the file-list MIME type on a local keyboard gesture."""
+    try:
+        result = subprocess.run(["/usr/bin/wl-paste", "-n", "-t", "text/uri-list"],
+                                capture_output=True, timeout=0.65, check=True)
+        if len(result.stdout) <= 65536:
+            return [s for s in result.stdout.decode().splitlines() if s and not s.startswith("#")]
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        pass
+    return []
+
+
 class Channel(socketserver.BaseRequestHandler):
     def handle(self):
         trace("connected")
         receiver = Receiver(self.server.folder, self.server.exchange)
+        upload = None
         try:
+            packet = self.request.recv(65536)
+            # Local shortcut only. DVC data always follows the MG2 greeting.
+            if packet == b"V":
+                target = self.server.current
+                files = copied_files() if self.server.shortcut and target and target.active else []
+                if files and self.server.current is target and target.active:
+                    self.request.sendall(b"1")
+                    self.server.notify(target, files)
+                else:
+                    self.request.sendall(b"0")
+                return
+            if packet != b"MG2":  # Original, receive-only add-in
+                while packet:
+                    self.request.sendall(struct.pack("<I", receiver.process(packet)) + receiver.followup)
+                    packet = self.request.recv(65536)
+                return
             while packet := self.request.recv(65536):
-                self.request.sendall(struct.pack("<I", receiver.process(packet)) + receiver.followup)
+                if len(packet) == 5:
+                    trace("ack", *struct.unpack("<BI", packet))
+                    continue
+                if len(packet) < 8:
+                    continue
+                op, size = struct.unpack_from("<IH", packet)
+                if size != len(packet) or op > 255:
+                    continue
+                if op in (12, 13) and upload:
+                    trace("answer", op)
+                    if upload.answer(op) == 0:
+                        continue
+                status = receiver.process(packet)
+                self.request.sendall(struct.pack("<BI", op, status))
+                if receiver.followup:
+                    self.request.sendall(receiver.followup)
+                if op == 8:
+                    # A file chooser or confirmation from a previous tab must
+                    # never submit into a newly activated attachment list.
+                    upload = Upload(self.request.sendall, self.server.notify)
+                    self.server.select(upload)
+                elif op in (9, 10) and upload:
+                    self.server.release(upload)
         except OSError:
             pass
         finally:
+            if upload:
+                self.server.release(upload)
+            trace("closed")
             receiver.reset()
 
 
@@ -296,15 +467,42 @@ class Bridge(socketserver.ThreadingMixIn, socketserver.TCPServer):
     def server_bind(self):
         self.socket.bind(self.server_address)
 
-    def __init__(self, directory, command, env, exchange=None):
+    def __init__(self, directory, command, env, exchange=None, notify=lambda *_: None,
+                 clipboard=False):
+        self.notify = notify
         self.folder = Path(directory)
         self.exchange = exchange
+        self.current = None
+        self.selection_lock = threading.Lock()
+        self.shortcut = False
+        action = self.folder / "paste-action"
+        # FreeRDP invokes the script through a shell. Restrict the entire path.
+        if (clipboard and env.get("WAYLAND_DISPLAY") and Path("/usr/bin/wl-paste").is_file()
+                and re.fullmatch(r"/[a-zA-Z0-9_./-]+", str(action))):
+            action.write_text(PASTE_ACTION, encoding="utf-8")
+            action.chmod(0o700)
+            if os.access(action, os.X_OK):
+                command.append("/action-script:" + str(action))
+                self.shortcut = True
         path = str(self.folder / "view.sock")
         super().__init__(path, Channel)
         command.append("/dvc:mgview")
         env["MAGAYA_VIEW_SOCKET"] = path
         threading.Thread(target=self.serve_forever, args=(0.1,), daemon=True).start()
         trace("ready")
+
+    def select(self, upload):
+        with self.selection_lock:
+            if self.current:
+                self.current.activate(False)
+            self.current = upload
+            upload.activate(True)
+
+    def release(self, upload):
+        with self.selection_lock:
+            if self.current is upload:
+                self.current = None
+                upload.activate(False)
 
     def close(self):
         self.shutdown()

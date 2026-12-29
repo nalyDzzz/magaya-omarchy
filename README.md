@@ -2,7 +2,7 @@
 
 This unofficial prototype opens the existing cloud-hosted Windows application through a Linux RemoteApp client. The goal is to get Explorer and its dialogs as individual windows in Hyprland. The Linux client uses XWayland. Magaya still runs in the cloud and needs a working connection.
 
-**Tested on Omarchy 4.6.3 with FreeRDP 3.33.1 in VirtualBox.** The launcher signed in automatically using the desktop keyring. **View** opened a shipment PDF in GNOME Papers and an existing Excel workbook in LibreOffice Calc. A sample DOCX sent through the local attachment receiver opened read-only in Writer. **Export** saved an identical copy of the PDF to the exchange folder. Live Word attachments, clipboard, printing and email workflows still need testing.
+**Tested on Omarchy 4.6.3 with FreeRDP 3.33.1 in VirtualBox.** The launcher signed in automatically using the desktop keyring. **View** opened a shipment PDF in GNOME Papers and an existing Excel workbook in LibreOffice Calc. A sample DOCX sent through the local attachment receiver opened read-only in Writer. **Export** saved an identical copy of the PDF to the exchange folder. Dragging a sample PDF, pasting it into Magaya and using the local Paste button all worked on an unsaved pickup order. We reopened the sample and cancelled the draft. Text paste into Magaya also worked. Live Word attachments, printing and email workflows still need testing.
 
 ## First launch
 
@@ -10,7 +10,7 @@ Transfer only `Magaya-Omarchy.pyz` privately to the Linux machine. It is an exec
 
 ```bash
 chmod 600 Magaya-Omarchy.pyz
-sudo pacman -S --needed python freerdp xorg-xwayland python-gobject gtk4 libadwaita libsecret gnome-keyring papers
+sudo pacman -S --needed python freerdp xorg-xwayland python-gobject gtk4 libadwaita libsecret gnome-keyring papers wl-clipboard
 python3 -I Magaya-Omarchy.pyz --check
 python3 -I Magaya-Omarchy.pyz --install
 ```
@@ -23,7 +23,7 @@ Open **Magaya Explorer** in the Omarchy application menu. Enter your full **Maga
 
 To change the saved password, open **Magaya Settings**, enter the new password and click **Save settings**. To forget it, uncheck **Remember password** and save. Leave the password field blank and the checkbox checked to keep the current password when changing sharing options.
 
-**Share clipboard** starts on and remembers your last choice. With it enabled, Omarchy and the remote Magaya session can read each other's clipboard. File copy is disabled. Turn sharing off before signing in if you handle sensitive clipboard content. The settings apply to the next connection. VirtualBox Windows host clipboard settings are independent and remain disabled in the lab.
+**Share clipboard** starts on and remembers your last choice. With it enabled, Omarchy and the remote Magaya session can read each other's clipboard. General RDP file clipboard transfer stays disabled. The graphical launcher handles attachment paste separately. Turn sharing off before signing in if you handle sensitive clipboard content. The settings apply to the next connection. VirtualBox Windows host clipboard settings are independent and remain disabled in the lab.
 
 ## Open PDFs, Excel workbooks and Word documents
 
@@ -36,7 +36,7 @@ sudo pacman -S --needed gcc pkgconf
     build=$(mktemp -d)
     python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract("mgview.c", sys.argv[2])' Magaya-Omarchy.pyz "$build"
     cd "$build"
-    cc -shared -fPIC -O2 -Wall -Wextra mgview.c $(pkg-config --cflags --libs freerdp3 winpr3) -o libmgview-client.so
+    cc -shared -pthread -fPIC -O2 -Wall -Wextra mgview.c $(pkg-config --cflags --libs freerdp3 winpr3) -o libmgview-client.so
     sudo install -Dm755 libmgview-client.so /usr/lib/freerdp3/libmgview-client.so
     rm -- mgview.c libmgview-client.so
     cd /
@@ -54,9 +54,23 @@ Select a document in **Attachments** and click **View**. The launcher opens a te
 
 On Hyprland 0.57 the launcher tries to float and center just the Calc or Writer window for the temporary attachment. This keeps the shipment dialog from covering the document. It uses [Hyprland window dispatchers](https://wiki.hypr.land/0.57.0/configuring/core/dispatchers/) without changing your desktop configuration.
 
-If you need Office viewers on a new installation, run `sudo pacman -S --needed libreoffice-fresh`. The **View attachments locally** switch in **Magaya Settings** lets the remote session open these file types without further confirmation. It defaults on when the add-in is installed. Changes apply on the next connection.
+If you need Office viewers on a new installation, run `sudo pacman -S --needed libreoffice-fresh`. The **View and add attachments** switch in **Magaya Settings** lets the remote session open these file types without further confirmation. It defaults on when the add-in is installed. Changes apply on the next connection.
 
 The launcher accepts transfers up to 64 MiB each. It checks PDF headers and the package structure of Office files. These checks do not guarantee a document is safe. Only open trusted attachments. Legacy .xls and .doc, macro-enabled and encrypted Office files are unsupported by **View**. For a different file type, try **Export**. If a workflow needs the original remote dialog, turn off local viewing, save and reconnect.
+
+## Add a local attachment
+
+Use the graphical launcher with **View and add attachments** enabled. When upgrading from v0.2, install the new launcher and rebuild the add-in above. The earlier add-in supports viewing and export only. The test VM already has both updates. You can leave **Attachment folder** off.
+
+Open the intended record and select **Attachments**. A small **Drop a file here** window appears near the lower left on Omarchy. If you close it, switch away from the tab and back.
+
+- **Drag** one local file from Folio onto that window. The white remote list does not accept Linux drops directly.
+- **Paste** with **Share clipboard** enabled. Copy one file in Folio, click in the Magaya attachment list, press **Ctrl+V**, check the path, then select **Attach**. The shortcut uses FreeRDP's action script and `wl-paste` on Wayland. Ordinary text paste passes through.
+- **Paste** in the small window or press **Ctrl+V** while it has focus to send the copied file immediately. **Choose file…** also sends the selected file directly.
+
+Check the file appears in the intended record before switching records or retrying. Magaya can receive a file before you save a draft. Cancelling a draft does not guarantee the server discarded the upload. Use one nonempty local file up to 64 MiB at a time, with a Windows-compatible name that fits the client's Western European character set. Directories and symbolic links are rejected. Magaya may enforce additional limits.
+
+The launcher holds the selected bytes in memory and offers only the base name and size. It sends the contents once Magaya requests the pending file on that same connection. Unanswered offers expire after 60 seconds. Switching attachment tabs clears pending offers. Remote commands cannot supply a local path for an upload.
 
 ## Export a copy
 

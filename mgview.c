@@ -5,6 +5,8 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <pthread.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -19,39 +21,57 @@ typedef struct {
     IWTSVirtualChannelCallback iface;
     IWTSVirtualChannel *channel;
     int fd;
+    pthread_t writer;
+    int self_closed;
 } Connection;
+
+/* One writer per DVC. A drop can initiate a transfer while the server is idle.
+ * SOCK_SEQPACKET keeps acknowledgements and file chunks separate. */
+static void *write_packets(void *arg)
+{
+    Connection *conn = arg;
+    BYTE packet[65535];
+    for (;;) {
+        ssize_t n = recv(conn->fd, packet, sizeof(packet), MSG_TRUNC);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 5 || n > (ssize_t)sizeof(packet))
+            break;
+        UINT status = conn->channel->Write(conn->channel, (ULONG)n, packet, NULL);
+        if (conn->self_closed || status)
+            break;
+    }
+    shutdown(conn->fd, SHUT_RDWR);
+    if (conn->self_closed) {
+        pthread_detach(pthread_self());
+        close(conn->fd);
+        free(conn);
+    }
+    return NULL;
+}
 
 static UINT receive(IWTSVirtualChannelCallback *iface, wStream *stream)
 {
     Connection *conn = (Connection *)iface;
     size_t size = Stream_GetRemainingLength(stream);
     const BYTE *data = Stream_Pointer(stream);
-    BYTE ack[5] = {size ? data[0] : 0, 30, 0, 0, 0};
-    BYTE reply[1024];
-    ssize_t count = 0;
-    if (conn->fd >= 0 && size >= 8 && size <= 65535) {
-        if (send(conn->fd, data, size, MSG_NOSIGNAL) == (ssize_t)size &&
-            (count = recv(conn->fd, reply, sizeof(reply), MSG_TRUNC)) >= 4 &&
-            count <= (ssize_t)sizeof(reply)) {
-            memcpy(ack + 1, reply, 4);
-        } else {
-            close(conn->fd);
-            conn->fd = -1;
-            count = 0;
-        }
-    }
-    UINT status = conn->channel->Write(conn->channel, sizeof(ack), ack, NULL);
-    /* Save dialog completion follows its acknowledgement on the same DVC. */
-    if (!status && ack[0] == 14 && count >= 13 && reply[4] == 15)
-        status = conn->channel->Write(conn->channel, (ULONG)(count - 4), reply + 4, NULL);
-    return status;
+    if (size >= 5 && size <= 65535 &&
+        send(conn->fd, data, size, MSG_NOSIGNAL) != (ssize_t)size)
+        shutdown(conn->fd, SHUT_RDWR);
+    return 0;
 }
 
 static UINT on_close(IWTSVirtualChannelCallback *iface)
 {
     Connection *conn = (Connection *)iface;
-    if (conn->fd >= 0)
-        close(conn->fd);
+    /* FreeRDP can call OnClose synchronously from a failed Write. */
+    if (pthread_equal(conn->writer, pthread_self())) {
+        conn->self_closed = 1;
+        return 0;
+    }
+    shutdown(conn->fd, SHUT_RDWR);
+    pthread_join(conn->writer, NULL);
+    close(conn->fd);
     free(conn);
     return 0;
 }
@@ -71,9 +91,9 @@ static UINT on_connection(IWTSListenerCallback *listener, IWTSVirtualChannel *ch
     if (fd < 0)
         return 0;
     struct timeval timeout = {.tv_sec = 20};
-    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) ||
-        connect(fd, (const struct sockaddr *)&addr, sizeof(addr))) {
+    if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) ||
+        connect(fd, (const struct sockaddr *)&addr, sizeof(addr)) ||
+        send(fd, "MG2", 3, MSG_NOSIGNAL) != 3) {
         close(fd);
         return 0;
     }
@@ -86,6 +106,11 @@ static UINT on_connection(IWTSListenerCallback *listener, IWTSVirtualChannel *ch
     conn->channel = channel;
     conn->iface.OnDataReceived = receive;
     conn->iface.OnClose = on_close;
+    if (pthread_create(&conn->writer, NULL, write_packets, conn)) {
+        close(fd);
+        free(conn);
+        return 0;
+    }
     *result = &conn->iface;
     *accept = TRUE;
     return 0;

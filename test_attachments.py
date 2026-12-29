@@ -1,6 +1,7 @@
 """Offline tests for the attachment channel. No remote services or viewers."""
 from pathlib import Path
 import io
+import queue
 import socket
 import struct
 import tempfile
@@ -174,3 +175,108 @@ class ViewTests(unittest.TestCase):
             conn.connect(env["MAGAYA_VIEW_SOCKET"])
             conn.sendall(frame(5))
             self.assertEqual(conn.recv(4), bytes(4))
+
+    def test_upload_snapshot_and_one_shot_answer(self):
+        sent = []
+        upload = attachments.Upload(sent.append, lambda *_: None)
+        path = self.folder / "Test 1.pdf"
+        original = b"%PDF-" + bytes(10240)
+        path.write_bytes(original)
+        upload.offer(path)
+        self.assertEqual(sent, [])
+        upload.activate(True)
+        upload.offer(path)
+        path.write_bytes(b"changed")
+        upload.offer(path)
+        self.assertEqual(sent, [frame(11, struct.pack("<I", len(original)) + b"Test 1.pdf\0")])
+        self.assertEqual(upload.answer(12), 0)
+        self.assertEqual(sent[1:], [struct.pack("<BI", 12, 0), frame(1, b"Test 1.pdf\0"),
+                                    frame(2, original[:10240]), frame(2, original[10240:]), frame(3)])
+        self.assertNotEqual(upload.answer(12), 0)
+        self.assertEqual(len(sent), 6)
+
+    def test_cancel_expire_and_close_discard_selection(self):
+        sent = []
+        upload = attachments.Upload(sent.append, lambda *_: None)
+        path = self.folder / "test.pdf"
+        path.write_bytes(b"private")
+        upload.activate(True)
+        upload.offer(path)
+        upload.answer(13)
+        self.assertNotEqual(upload.answer(12), 0)
+        upload.offer(path)
+        upload.expire(upload.pending[0])
+        self.assertNotEqual(upload.answer(12), 0)
+        upload.offer(path)
+        upload.activate(False)
+        self.assertNotEqual(upload.answer(12), 0)
+        self.assertNotIn(b"private", b"".join(sent))
+
+    def test_no_implicit_file_reads(self):
+        path = self.folder / "sample.pdf"
+        path.touch()
+        for candidate in (self.folder, path, Path("sample.pdf")):
+            with self.assertRaises(ValueError):
+                attachments.snapshot(candidate)
+        path.write_bytes(b"12345")
+        with patch("attachments.MAX_FILE", 4), self.assertRaises(ValueError):
+            attachments.snapshot(path)
+        if hasattr(attachments.os, "O_NOFOLLOW"):
+            link = self.folder / "linked.pdf"
+            link.symlink_to(path)
+            with self.assertRaises(ValueError):
+                attachments.snapshot(link)
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX") and hasattr(socket, "SOCK_SEQPACKET"),
+                         "Linux socket required")
+    def test_duplex_channel(self):
+        cmd, env, events = [], {}, queue.Queue()
+        bridge = attachments.Bridge(self.folder, cmd, env,
+                                    notify=lambda *args: events.put(args))
+        self.addCleanup(bridge.close)
+        self.assertFalse(bridge.shortcut)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as conn:
+            conn.settimeout(2)
+            conn.connect(env["MAGAYA_VIEW_SOCKET"])
+            conn.sendall(b"MG2")
+            conn.sendall(frame(8))
+            self.assertEqual(conn.recv(64), struct.pack("<BI", 8, 0))
+            upload, event = events.get(timeout=2)
+            self.assertEqual(event, "open")
+            conn.sendall(frame(12, b"untrusted.pdf\0"))
+            self.assertEqual(conn.recv(64), struct.pack("<BI", 12, 50))
+            conn.sendall(frame(20))
+            self.assertEqual(conn.recv(64), struct.pack("<BI", 20, 50))
+            self.assertTrue(events.empty())
+            path = self.folder / "chosen.pdf"
+            path.write_bytes(b"%PDF-test")
+            upload.offer(path)
+            self.assertEqual(conn.recv(64), frame(11, struct.pack("<I", 9) + b"chosen.pdf\0"))
+            conn.sendall(frame(12, b"untrusted.pdf\0"))
+            self.assertEqual(conn.recv(64), struct.pack("<BI", 12, 0))
+            self.assertEqual(conn.recv(64), frame(1, b"chosen.pdf\0"))
+            self.assertEqual(conn.recv(64), frame(2, b"%PDF-test"))
+            self.assertEqual(conn.recv(64), frame(3))
+            conn.sendall(frame(9))
+            self.assertEqual(conn.recv(64), struct.pack("<BI", 9, 0))
+            events.get(timeout=2)  # Sent
+            self.assertEqual(events.get(timeout=2), (upload, "close"))
+            conn.sendall(frame(8))
+            self.assertEqual(conn.recv(64), struct.pack("<BI", 8, 0))
+            new_upload, event = events.get(timeout=2)
+            self.assertIsNot(upload, new_upload)
+            upload.offer(path)
+            self.assertIsNone(upload.pending)
+            with patch("attachments.copied_files", return_value=["file:///sample.pdf"]) as copied:
+                for enabled in (False, True):
+                    bridge.shortcut = enabled
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as key:
+                        key.settimeout(2)
+                        key.connect(env["MAGAYA_VIEW_SOCKET"])
+                        key.sendall(b"V")
+                        self.assertEqual(key.recv(1), b"1" if enabled else b"0")
+                    if enabled:
+                        self.assertEqual(events.get(timeout=2), (new_upload, ["file:///sample.pdf"]))
+                    else:
+                        copied.assert_not_called()
+                copied.assert_called_once()
