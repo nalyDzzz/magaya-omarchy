@@ -1,0 +1,122 @@
+# Magaya Explorer on Omarchy
+
+This unofficial prototype opens the existing cloud-hosted Windows application through a Linux RemoteApp client. The goal is to get Explorer and its dialogs as individual windows in Hyprland. The Linux client uses XWayland. Magaya still runs in the cloud and needs a working connection.
+
+**Tested on Omarchy 4.6.3 with FreeRDP 3.33.1 in VirtualBox.** The installed launcher signed in automatically using the desktop keyring. **View** opened an existing shipment PDF directly in GNOME Papers. **Export** saved an identical copy to the exchange folder. Both clipboard settings passed simulated sign-ins. Live clipboard, printing, other file types and email workflows still need testing.
+
+## First launch
+
+Transfer only `Magaya-Omarchy.pyz` privately to the Linux machine. It is an executable Python archive containing the launcher, two public CA certificates and three private connection values. It contains no username, password, session token or Magaya code. Run these commands in its directory from an Omarchy terminal.
+
+```bash
+chmod 600 Magaya-Omarchy.pyz
+sudo pacman -S --needed python freerdp xorg-xwayland python-gobject gtk4 libadwaita libsecret gnome-keyring papers
+python3 -I Magaya-Omarchy.pyz --check
+python3 -I Magaya-Omarchy.pyz --install
+```
+
+The check runs offline. Look for `xfreerdp3 found`, `Desktop libraries found` and `X11 display set`. Installation does not start a connection. Save work in any existing Magaya session before reconnecting.
+
+Open **Magaya Explorer** in the Omarchy application menu. Enter your full **Magaya Cloud** username (commonly `NETWORKID.username@magayacloud.com`) and cloud password. The launcher sends credentials to FreeRDP through a private pipe. No terminal is required. If prompted to download the Windows client update, press Escape.
+
+**Remember password** also remembers the username. It saves the password in the desktop keyring for this account and connection profile. When the keyring is unlocked, anyone using your Linux session can open Magaya as you. On another machine or after a route change, enter the password again.
+
+To change the saved password, open **Magaya Settings**, enter the new password and click **Save settings**. To forget it, uncheck **Remember password** and save. Leave the password field blank and the checkbox checked to keep the current password when changing sharing options.
+
+**Share clipboard** starts on and remembers your last choice. With it enabled, Omarchy and the remote Magaya session can read each other's clipboard. File copy is disabled. Turn sharing off before signing in if you handle sensitive clipboard content. The settings apply to the next connection. VirtualBox Windows host clipboard settings are independent and remain disabled in the lab.
+
+## Open a PDF directly
+
+The test VM already has the add-in. For a new Arch installation, build the add-in from the source in the same trusted launcher archive. Run these commands once from the directory containing the archive, then reconnect from **Magaya Explorer**. Only the final install command for the compiled library needs elevation after installing the build tools.
+
+```bash
+sudo pacman -S --needed gcc pkgconf
+(
+    set -e
+    build=$(mktemp -d)
+    python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract("mgview.c", sys.argv[2])' Magaya-Omarchy.pyz "$build"
+    cd "$build"
+    cc -shared -fPIC -O2 -Wall -Wextra mgview.c $(pkg-config --cflags --libs freerdp3 winpr3) -o libmgview-client.so
+    sudo install -Dm755 libmgview-client.so /usr/lib/freerdp3/libmgview-client.so
+    rm -- mgview.c libmgview-client.so
+    cd /
+    rmdir "$build"
+)
+```
+
+Select a PDF in **Attachments** and click **View**. The desktop launcher opens a read-only temporary copy with the default Linux PDF handler. Check that handler with `xdg-mime query default application/pdf`. On a normal disconnect the launcher removes the session directory. The viewer may retain recent document history. Use **Export** to keep a copy.
+
+**View PDFs locally** defaults on when the add-in is installed. It allows the remote session to open PDFs without further confirmation. The launcher accepts transfers up to 64 MiB each and checks the PDF header. Only open trusted documents. Other file types, uploads, mail, remote program launches and arbitrary URLs are unsupported. If another Magaya feature needs the previous behavior, turn off **View PDFs locally** in **Magaya Settings**, save, then reconnect.
+
+## Export a copy
+
+Enable **Attachment folder** in **Magaya Settings**, save and reconnect once. This gives the remote session read/write access to `~/Magaya-Exchange` only. Keep unrelated files out of this folder. Exported copies remain there until you move or delete them.
+
+1. In **Attachments**, select the PDF and choose **Export**. With local viewing enabled, the tested workflow saves directly to the exchange folder and adds a number if the filename is already in use.
+2. If you disabled local viewing or have no add-in, choose **This PC → Exchange on your computer** in the remote Save As dialog (the computer name varies). Keep the extension and click **Save** in the top level of that folder.
+3. Choose **Open PDF** in the prompt or open **Magaya Attachments** from the Omarchy menu later.
+
+## Troubleshooting
+
+The terminal version is still available for troubleshooting with `python3 -I Magaya-Omarchy.pyz`. For the tested account, leave `GatewayDomain` blank by pressing Enter and enter the cloud password at `GatewayPassword`. The username and routing values may appear in the local process list in this mode. Keep the terminal running until you close the session.
+
+If the service requires a browser login, additional verification or a managed client that FreeRDP cannot complete, use Magaya's supported sign-in flow and check with your administrator. If certificate validation fails, verify the route and trust chain with support. Avoid repeated login attempts.
+
+## VirtualBox display settings
+
+In the test guest the Hyprland shell and XWayland each crashed when sharing accelerated buffers with VirtualBox. The following settings in `~/.config/hypr/hyprland.lua` after the bootstrap line fixed both after a guest reboot. These are specific to the VM and may reduce graphics performance. Try the normal graphics settings first on physical hardware.
+
+```lua
+hl.env("LIBGL_ALWAYS_SOFTWARE", "1")
+hl.env("XWAYLAND_NO_GLAMOR", "1")
+```
+
+## Installed files
+
+Before uninstalling or replacing a connection profile, forget any saved password in **Magaya Settings**. To uninstall, remove the following files. Keep or delete your exported documents separately.
+
+- `~/.local/share/magaya-explorer/launcher.pyz`
+- `magaya-explorer.desktop`, `magaya-settings.desktop` and `magaya-attachments.desktop` under `~/.local/share/applications/`
+- `~/.local/share/icons/hicolor/scalable/apps/magaya-explorer.svg`
+- `~/.config/magaya-explorer/preferences.json` (optional username and switches only)
+- `/usr/lib/freerdp3/libmgview-client.so` (optional system add-in, remove with sudo after closing the session)
+
+## Test before moving your workflow
+
+1. Open a known record without changing it. Check dialogs, keyboard shortcuts, focus, scaling and reconnecting after sleep. Test each monitor you use.
+2. For the graphical launcher, try copying harmless text both ways with **Share clipboard** enabled. In terminal mode all three integrations start off. Enable them individually by appending a flag to the terminal command.
+
+   | Flag | What to test |
+   | --- | --- |
+   | `--clipboard` | Copy harmless text both ways. File clipboard transfer is disabled. |
+   | `--exchange` | Import and export a disposable PDF through the writable `Exchange` drive, typically `\\tsclient\Exchange`. Only place files intended for the session in `~/Magaya-Exchange`. |
+   | `--printers` | Request local printer redirection. Check print preview, then a test page or label for dimensions, margins and barcode quality. |
+
+3. Verify the actual email workflow. The Windows installation includes a MAPI helper. This launcher has no local Outlook bridge. If Magaya needs that integration, test an approved alternative such as exporting a PDF and attaching it in your mail client.
+
+## How it works
+
+The Windows Electron client discovers your deployment, authenticates to an RD Web feed, selects the published app and downloads or refreshes a signed RDP file. It prepares Windows credentials and starts Microsoft Remote Desktop. The installed profile enables RemoteApp for `||ExpExpl` and requests all local drives, clipboard and printers.
+
+The prototype uses a snapshot of the destination, gateway and load-balancing string. It requests the same Explorer alias through the gateway with network-level authentication and certificate checks. It forces gateway use instead of Windows gateway auto-detection. It does not implement the vendor's discovery, account management or feed refresh. It does not verify the original RDP file signature. Build only from a trusted profile generated by the official client.
+
+The optional add-in uses the [FreeRDP dynamic virtual channel API](https://github.com/FreeRDP/FreeRDP/blob/3.33.1/include/freerdp/dvc.h) to receive a subset of the Windows client's attachment messages. A private Unix socket connects the add-in to the launcher. The live test used file data streamed through RDP. The additional HTTPS Azure Blob download handler has only been tested with simulated responses. No vendor DLL is distributed. The channel protocol is unofficial and may change.
+
+## Certificate verification
+
+The gateway supplied the GoDaddy DV R1v1 certificate but the guest needed the R1-to-G2 cross-certificate to complete the chain. The launcher includes the two intermediate certificates from [GoDaddy's repository](https://certs.godaddy.com/repository/) and checks their published DER fingerprints. It combines them with the guest's current CA bundle in a temporary file for FreeRDP only. Certificate rejection stays enabled. The OS trust store is unchanged.
+
+## Refresh the route on Windows
+
+Keep both supplied `.crt` files, `desktop.py`, `pdfview.py`, `mgview.c` and `magaya-explorer.svg` alongside `magaya.py`. After a successful launch in the official app, run the following from the source folder in PowerShell. It replaces the local package. Transfer the new file and run `--install` again to update the menu copy. Rebuild the add-in if its source changes.
+
+```powershell
+$profiles = @(Get-ChildItem "$env:APPDATA\Magaya Cloud" -Filter 'cpub-ExpExpl-*.rdp')
+if ($profiles.Count -ne 1) { throw 'Select the intended Explorer profile manually.' }
+python magaya.py --build $profiles[0].FullName
+python -I Magaya-Omarchy.pyz --check
+```
+
+Run the offline tests with `python -B -m unittest -v` from the source folder. They use synthetic profiles and a simulated FreeRDP process.
+
+The [Arch package listing](https://archlinux.org/packages/extra/x86_64/freerdp/files/) identifies the client binary. The [FreeRDP manual](https://man.archlinux.org/man/extra/freerdp/xfreerdp3.1.en) covers RemoteApp, gateway, authentication and redirection options. [Magaya's migration FAQ](https://7221586.fs1.hubspotusercontent-na1.net/hubfs/7221586/Magaya%20Cloud%20Migration%20FAQ.pdf#page=2) describes browser access and integration limits. Check with Magaya for current support on your account.
