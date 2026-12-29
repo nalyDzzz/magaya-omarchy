@@ -2,7 +2,7 @@
 
 This unofficial prototype opens the existing cloud-hosted Windows application through a Linux RemoteApp client. The goal is to get Explorer and its dialogs as individual windows in Hyprland. The Linux client uses XWayland. Magaya still runs in the cloud and needs a working connection.
 
-**Tested on Omarchy 4.6.3 with FreeRDP 3.33.1 in VirtualBox.** The launcher signed in automatically using the desktop keyring. **View** opened a shipment PDF in GNOME Papers and an existing Excel workbook in LibreOffice Calc. A sample DOCX sent through the local attachment receiver opened read-only in Writer. **Export** saved an identical copy of the PDF to the exchange folder. Dragging a sample PDF, pasting it into Magaya and using the local Paste button all worked on an unsaved pickup order. We reopened the sample and cancelled the draft. Text paste into Magaya also worked. Live Word attachments, printing and email workflows still need testing.
+**Tested on Omarchy 4.6.3 with FreeRDP 3.33.1 in VirtualBox.** The launcher signed in automatically using the desktop keyring. **View** opened a shipment PDF in GNOME Papers and an existing Excel workbook in LibreOffice Calc. A sample DOCX sent through the local attachment receiver opened read-only in Writer. **Export** saved an identical copy of the PDF to the exchange folder. Direct file drops from Folio, Ctrl+V and the native picker opened by **Add…** worked on an unsaved pickup order. We reopened the PDF selected through **Add…** and cancelled the draft. Text paste into Magaya also worked. Live Word attachments, printing and email workflows still need testing.
 
 ## First launch
 
@@ -10,12 +10,12 @@ Transfer only `Magaya-Omarchy.pyz` privately to the Linux machine. It is an exec
 
 ```bash
 chmod 600 Magaya-Omarchy.pyz
-sudo pacman -S --needed python freerdp xorg-xwayland python-gobject gtk4 libadwaita libsecret gnome-keyring papers wl-clipboard
+sudo pacman -S --needed python freerdp xorg-xwayland python-gobject gtk4 libadwaita libsecret gnome-keyring papers wl-clipboard gcc libx11
 python3 -I Magaya-Omarchy.pyz --check
 python3 -I Magaya-Omarchy.pyz --install
 ```
 
-The check runs offline. Look for `xfreerdp3 found`, `Desktop libraries found` and `X11 display set`. Installation does not start a connection. Save work in any existing Magaya session before reconnecting.
+The check runs offline. The installer builds the small X11 drop helper locally with gcc and libX11. Look for `xfreerdp3 found`, `Desktop libraries found` and `X11 display set`. Installation does not start a connection. Save work in any existing Magaya session before reconnecting.
 
 Open **Magaya Explorer** in the Omarchy application menu. Enter your full **Magaya Cloud** username (commonly `NETWORKID.username@magayacloud.com`) and cloud password. The launcher sends credentials to FreeRDP through a private pipe. No terminal is required. If prompted to download the Windows client update, press Escape.
 
@@ -60,17 +60,17 @@ The launcher accepts transfers up to 64 MiB each. It checks PDF headers and the 
 
 ## Add a local attachment
 
-Use the graphical launcher with **View and add attachments** enabled. When upgrading from v0.2, install the new launcher and rebuild the add-in above. The earlier add-in supports viewing and export only. The test VM already has both updates. You can leave **Attachment folder** off.
+Use the graphical launcher with **View and add attachments** enabled. When upgrading from v0.3, rerun `--install` and reconnect. When upgrading from v0.2, install the new launcher and rebuild the add-in above. The earlier add-in supports viewing and export only. The test VM already has both updates. You can leave **Attachment folder** off.
 
-Open the intended record and select **Attachments**. A small **Drop a file here** window appears near the lower left on Omarchy. If you close it, switch away from the tab and back.
+Open the intended record and select **Attachments**. You can now work directly in Magaya without a floating drop panel.
 
-- **Drag** one local file from Folio onto that window. The white remote list does not accept Linux drops directly.
+- **Drag** a file from Folio onto the attachment list. Check the full path and choose **Attach**. The whole active Magaya window can receive the drop while the tab is open. If no confirmation appears, select the file first and retry, or use **Add…**.
 - **Paste** with **Share clipboard** enabled. Copy one file in Folio, click in the Magaya attachment list, press **Ctrl+V**, check the path, then select **Attach**. The shortcut uses FreeRDP's action script and `wl-paste` on Wayland. Ordinary text paste passes through.
-- **Paste** in the small window or press **Ctrl+V** while it has focus to send the copied file immediately. **Choose file…** also sends the selected file directly.
+- **Add…** opens the native Linux picker. Select a file and click **Attach** to send it.
 
 Check the file appears in the intended record before switching records or retrying. Magaya can receive a file before you save a draft. Cancelling a draft does not guarantee the server discarded the upload. Use one nonempty local file up to 64 MiB at a time, with a Windows-compatible name that fits the client's Western European character set. Directories and symbolic links are rejected. Magaya may enforce additional limits.
 
-The launcher holds the selected bytes in memory and offers only the base name and size. It sends the contents once Magaya requests the pending file on that same connection. Unanswered offers expire after 60 seconds. Switching attachment tabs clears pending offers. Remote commands cannot supply a local path for an upload.
+The launcher holds the selected bytes in memory. Drops and pastes offer the base name and size. **Add…** returns a placeholder Windows path containing the base name. It sends the contents once Magaya requests the pending file on that same connection. Unanswered offers expire after 60 seconds. Switching attachment tabs clears pending offers. Remote commands cannot supply a local path for an upload.
 
 ## Export a copy
 
@@ -99,7 +99,7 @@ hl.env("XWAYLAND_NO_GLAMOR", "1")
 
 Before uninstalling or replacing a connection profile, forget any saved password in **Magaya Settings**. To uninstall, remove the following files. Keep or delete your exported documents separately.
 
-- `~/.local/share/magaya-explorer/launcher.pyz`
+- `~/.local/share/magaya-explorer/launcher.pyz` and `~/.local/share/magaya-explorer/mgdrop`
 - `magaya-explorer.desktop`, `magaya-settings.desktop` and `magaya-attachments.desktop` under `~/.local/share/applications/`
 - `~/.local/share/icons/hicolor/scalable/apps/magaya-explorer.svg`
 - `~/.config/magaya-explorer/preferences.json` (optional username and switches only)
@@ -124,6 +124,8 @@ The Windows Electron client discovers your deployment, authenticates to an RD We
 
 The prototype uses a snapshot of the destination, gateway and load-balancing string. It requests the same Explorer alias through the gateway with network-level authentication and certificate checks. It forces gateway use instead of Windows gateway auto-detection. It does not implement the vendor's discovery, account management or feed refresh. It does not verify the original RDP file signature. Build only from a trusted profile generated by the official client.
 
+The local drop helper uses [Hyprland’s Xdnd proxy support](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/xwayland/Dnd.cpp). It registers an unmapped proxy on the active FreeRDP window for the lifetime of the Attachments tab. It requests the URI list on drag entry because waiting until release can return a stale clipboard path on Hyprland 0.57.2. Late responses are ignored. Confirm the displayed path before sending.
+
 The optional add-in uses the [FreeRDP dynamic virtual channel API](https://github.com/FreeRDP/FreeRDP/blob/3.33.1/include/freerdp/dvc.h) to receive a subset of the Windows client's attachment messages. A private Unix socket connects the add-in to the launcher. The live test used file data streamed through RDP. The additional HTTPS Azure Blob download handler has only been tested with simulated responses. No vendor DLL is distributed. The channel protocol is unofficial and may change.
 
 ## Certificate verification
@@ -132,7 +134,7 @@ The gateway supplied the GoDaddy DV R1v1 certificate but the guest needed the R1
 
 ## Refresh the route on Windows
 
-Keep both supplied `.crt` files, `desktop.py`, `attachments.py`, `mgview.c` and `magaya-explorer.svg` alongside `magaya.py`. After a successful launch in the official app, run the following from the source folder in PowerShell. It replaces the local package. Transfer the new file and run `--install` again to update the menu copy. Rebuild the add-in if its source changes.
+Keep both supplied `.crt` files, `desktop.py`, `attachments.py`, `mgview.c`, `mgdrop.c` and `magaya-explorer.svg` alongside `magaya.py`. After a successful launch in the official app, run the following from the source folder in PowerShell. It replaces the local package. Transfer the new file and run `--install` again to update the menu copy. Rebuild the add-in if its source changes.
 
 ```powershell
 $profiles = @(Get-ChildItem "$env:APPDATA\Magaya Cloud" -Filter 'cpub-ExpExpl-*.rdp')

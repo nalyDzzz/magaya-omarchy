@@ -50,7 +50,7 @@ class LauncherTests(unittest.TestCase):
                 magaya.build(self.profile, self.archive)
                 with zipfile.ZipFile(self.archive) as bundle:
                     self.assertEqual(set(bundle.namelist()), {"__main__.py", "route.json", "desktop.py",
-                                                              "magaya-explorer.svg", "attachments.py", "mgview.c", *magaya.CHAIN})
+                                                              "magaya-explorer.svg", "attachments.py", "mgview.c", "mgdrop.c", *magaya.CHAIN})
                     route = json.loads(bundle.read("route.json"))
                     self.assertEqual(route, self.route)
                     self.assertEqual(set(route), {"host", "gateway", "broker"})

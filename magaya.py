@@ -101,6 +101,7 @@ def build(profile, output):
             bundle.writestr("desktop.py", Path(__file__).with_name("desktop.py").read_bytes())
             bundle.writestr("attachments.py", Path(__file__).with_name("attachments.py").read_bytes())
             bundle.writestr("mgview.c", Path(__file__).with_name("mgview.c").read_bytes())
+            bundle.writestr("mgdrop.c", Path(__file__).with_name("mgdrop.c").read_bytes())
             bundle.writestr("magaya-explorer.svg", Path(__file__).with_name("magaya-explorer.svg").read_bytes())
             bundle.writestr("route.json", json.dumps(route))
             for name in CHAIN:
@@ -157,11 +158,21 @@ def install(archive):
     icon = home / ".local/share/icons/hicolor/scalable/apps/magaya-explorer.svg"
     with zipfile.ZipFile(archive) as bundle:
         artwork = bundle.read("magaya-explorer.svg")
+        drop_source = bundle.read("mgdrop.c")
     icon.parent.mkdir(parents=True, exist_ok=True)
     icon.write_bytes(artwork)
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     entry.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        if sys.platform.startswith("linux"):
+            helper = Path(tmp) / "mgdrop"
+            try:
+                subprocess.run(["cc", "-O2", "-Wall", "-Wextra", "-x", "c", "-",
+                                "-lX11", "-o", str(helper)], input=drop_source, check=True)
+                helper.chmod(0o700)
+                helper.replace(target.parent / "mgdrop")
+            except (OSError, subprocess.CalledProcessError):
+                print("Could not build drop support. Install gcc and libx11 and rerun --install.")
         copy = Path(tmp) / "launcher.pyz"
         shutil.copyfile(archive, copy)
         copy.chmod(0o600)

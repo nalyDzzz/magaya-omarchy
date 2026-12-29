@@ -356,12 +356,71 @@ class Upload:
         if op == 13:
             self.notify(self, "Cancelled")
             return 0
-        self.send(message(1, name))
-        for offset in range(0, len(data), 10240):
-            self.send(message(2, data[offset:offset + 10240]))
-        self.send(message(3))
+        send_file(self.send, name, data)
         self.notify(self, "Sent • Check the attachment list")
         return 0
+
+
+def send_file(send, name, data):
+    send(message(1, name))
+    for offset in range(0, len(data), 10240):
+        send(message(2, data[offset:offset + 10240]))
+    send(message(3))
+
+
+class FileChoice:
+    """One Add dialog on a particular DVC, scoped to a single Attachments tab."""
+    def __init__(self, target, send):
+        self.target = target
+        self.send = send
+        self.selection = None
+        self.closed = False
+        self.lock = threading.Lock()
+
+    def choose(self, path):
+        selection = None
+        if path and self.target.active:
+            try:
+                selection = snapshot(path)
+            except (OSError, ValueError) as exc:
+                reason = str(exc) if isinstance(exc, ValueError) else "Cannot read that file."
+                self.target.notify(self.target, reason)
+        with self.lock:
+            if self.closed or self.selection:
+                return
+            if not self.target.active:
+                selection = None
+            self.selection = selection
+            self.closed = not selection
+            # Return a placeholder Windows path, never the Linux source path.
+            choice = b"C:\\Exchange\\" + selection[0] if selection else b"\0"
+            try:
+                self.send(message(15, choice))
+            except OSError:
+                self.selection = None
+                self.closed = True
+            if self.selection:
+                timer = threading.Timer(60, self.close)
+                timer.daemon = True
+                timer.start()
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self.selection = None
+
+    def load(self):
+        with self.lock:
+            if self.closed or not self.selection or not self.target.active:
+                return False
+            name, data = self.selection
+            self.selection = None
+            self.closed = True
+        # LoadFile is synchronous. Its acknowledgement ends the batch.
+        self.send(message(11, struct.pack("<I", len(data)) + name))
+        send_file(self.send, name, data)
+        self.send(struct.pack("<BI", 16, 0))
+        return True
 
 
 # FreeRDP asks for the shortcuts of interest at startup. "key-local" consumes
@@ -409,6 +468,7 @@ class Channel(socketserver.BaseRequestHandler):
         trace("connected")
         receiver = Receiver(self.server.folder, self.server.exchange)
         upload = None
+        choice = None
         try:
             packet = self.request.recv(65536)
             # Local shortcut only. DVC data always follows the MG2 greeting.
@@ -439,6 +499,20 @@ class Channel(socketserver.BaseRequestHandler):
                     trace("answer", op)
                     if upload.answer(op) == 0:
                         continue
+                if op == 14:
+                    target = self.server.current
+                    trace("dialog", "active" if target else "inactive",
+                          "save" if re.search(rb"\bsave\b", packet[8:], re.I) else "open")
+                    if target and target.active and not re.search(rb"\bsave\b", packet[8:], re.I):
+                        if choice:
+                            choice.close()
+                        choice = FileChoice(target, self.request.sendall)
+                        self.request.sendall(struct.pack("<BI", 14, 0))
+                        self.server.notify(target, choice)
+                        continue
+                if op == 16 and choice and choice.load():
+                    trace("sent selection")
+                    continue
                 status = receiver.process(packet)
                 self.request.sendall(struct.pack("<BI", op, status))
                 if receiver.followup:
@@ -453,6 +527,8 @@ class Channel(socketserver.BaseRequestHandler):
         except OSError:
             pass
         finally:
+            if choice:
+                choice.close()
             if upload:
                 self.server.release(upload)
             trace("closed")

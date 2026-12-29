@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -122,136 +121,136 @@ def offer_document(app, Gtk, path):
     dismiss.grab_focus()
 
 
-def place_panel():
-    """Keep the floating drop target clear of the middle of the document list."""
-    def query(key):
-        return json.loads(subprocess.check_output(["hyprctl", "-j", key], timeout=1))
+class AttachmentActions:
+    """Dispatch file gestures without mapping a permanent launcher window."""
+    def __init__(self, Gtk, GLib):
+        from gi.repository import Gio
+        self.Gtk, self.GLib, self.Gio = Gtk, GLib, Gio
+        self.current = self.helper = self.watch = self.dialog = None
+        self.pid = None
+        self.closed = False
 
-    try:
-        for win in query("clients"):
-            if (win.get("pid") != os.getpid() or win.get("title") != "Add to Magaya"
-                    or not win.get("floating") or not re.fullmatch(r"0x[0-9a-fA-F]+", win["address"])):
-                continue
-            for screen in query("monitors"):
-                if screen["id"] == win["monitor"]:
-                    height = screen["width"] if screen["transform"] % 2 else screen["height"]
-                    x = int(screen["x"]) + 24
-                    y = int(screen["y"] + height / screen["scale"] - win["size"][1] - 30)
-                    move = (f'hl.dispatch(hl.dsp.window.move({{window="address:{win["address"]}",'
-                            f'x={x},y={y},relative=false}}))')
-                    subprocess.run(["hyprctl", "eval", move], capture_output=True, timeout=1)
-                    return
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        pass
+    def notify(self, target, event):
+        self.GLib.idle_add(self.update, target, event)
 
+    def close(self):
+        self.closed = True
+        self.stop()
 
-def attachment_panel(app, Gtk, GLib, clipboard):
-    from gi.repository import Gdk, Gio
+    def stop(self):
+        self.current = None
+        if self.dialog:
+            self.dialog.cancel()
+            self.dialog = None
+        if self.watch:
+            self.GLib.source_remove(self.watch)
+            self.watch = None
+        if self.helper:
+            self.helper.stdin.close()
+            try:
+                self.helper.wait(timeout=0.4)
+            except subprocess.TimeoutExpired:
+                self.helper.kill()
+                self.helper.wait()
+            self.helper.stdout.close()
+            self.helper = None
 
-    panel = Gtk.Window(application=app, title="Add to Magaya", resizable=False,
-                       hide_on_close=True)
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                  margin_top=12, margin_bottom=14, margin_start=16, margin_end=16)
-    panel.set_child(box)
-    label = Gtk.Label(label="Drop a file here", wrap=True, max_width_chars=34)
-    label.add_css_class("heading")
-    box.append(label)
-    buttons = Gtk.Box(spacing=8, homogeneous=True)
-    box.append(buttons)
-    browse = Gtk.Button(label="Choose file…")
-    buttons.append(browse)
-    paste = Gtk.Button(label="Paste   Ctrl+V", visible=clipboard)
-    paste.add_css_class("suggested-action")
-    buttons.append(paste)
-    current = None
+    def start(self, target):
+        self.stop()
+        self.current = target
+        path = Path.home() / ".local/share/magaya-explorer/mgdrop"
+        try:
+            self.helper = subprocess.Popen([str(path), str(self.pid)],
+                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        except OSError:
+            attachments.trace("drop helper unavailable")
+            return
+        self.buffer = b""
+        self.watch = self.GLib.io_add_watch(
+            self.helper.stdout.fileno(), self.GLib.PRIORITY_DEFAULT,
+            self.GLib.IO_IN | self.GLib.IO_HUP | self.GLib.IO_ERR, self.receive)
 
-    def submit(files, channel):
-        if channel is None or channel is not current or not buttons.get_sensitive():
+    def receive(self, fd, condition):
+        data = os.read(fd, 65536)
+        if not data:
+            self.watch = None
+            attachments.trace("drop helper exited", self.helper.poll())
             return False
-        if len(files) != 1 or not files[0].get_path():
-            label.set_text("Choose one local file at a time.")
-            return False
-        buttons.set_sensitive(False)
-        label.set_text("Sending to Magaya…")
-        threading.Thread(target=channel.offer, args=(files[0].get_path(),), daemon=True).start()
+        self.buffer += data
+        while b"\0" in self.buffer:
+            block, _, self.buffer = self.buffer.partition(b"\0")
+            try:
+                uris = [s for s in block.decode().splitlines() if s and not s.startswith("#")]
+            except UnicodeError:
+                uris = []
+            self.review(self.current, uris)
         return True
 
-    def choose(*_):
-        def selected(dialog, result, channel):
-            try:
-                submit([dialog.open_finish(result)], channel)
-            except GLib.Error:
-                pass
-        Gtk.FileDialog(title="Add to Magaya").open(panel, None, selected, current)
+    def notice(self, text):
+        self.Gtk.AlertDialog(message="Magaya attachments", detail=text).show(None)
 
-    def review(channel, uris):
-        def confirm(dialog, answer):
-            try:
-                if dialog.choose_finish(answer) == 1:
-                    submit([file], channel)
-            except GLib.Error:
-                pass
-        if len(uris) != 1 or not uris[0].startswith("file:///") or "\0" in uris[0]:
-            label.set_text("Copy one local file at a time.")
+    def review(self, target, uris):
+        if self.dialog or not target.active:
             return
-        file = Gio.File.new_for_uri(uris[0])
-        if file.get_path():
-            Gtk.AlertDialog(message="Attach this file to Magaya?",
-                            detail=file.get_path(), buttons=["Cancel", "Attach"],
-                            cancel_button=0, default_button=1).choose(panel, None, confirm)
+        if len(uris) != 1 or not uris[0].startswith("file:///") or "\0" in uris[0]:
+            self.notice("Choose one local file at a time.")
+            return
+        path = self.Gio.File.new_for_uri(uris[0]).get_path()
+        if not path:
+            return
+        cancel = self.dialog = self.Gio.Cancellable()
 
-    def pasted(source, result, channel):
-        try:
-            files = source.read_value_finish(result).get_files()
-        except (GLib.Error, AttributeError):
-            files = []
-        if channel is current:
-            if files:
-                submit(files, channel)
+        def confirm(dialog, answer):
+            if self.dialog is cancel:
+                self.dialog = None
+            try:
+                if (dialog.choose_finish(answer) == 1 and self.current is target
+                        and target.active and not cancel.is_cancelled()):
+                    threading.Thread(target=target.offer, args=(path,), daemon=True).start()
+            except self.GLib.Error:
+                pass
+
+        self.Gtk.AlertDialog(message="Attach this file to Magaya?", detail=path,
+                             buttons=["Cancel", "Attach"], cancel_button=0,
+                             default_button=1).choose(None, cancel, confirm)
+
+    def choose(self, choice):
+        if self.dialog or choice.closed:
+            choice.choose(None)
+            return
+        cancel = self.dialog = self.Gio.Cancellable()
+
+        def selected(dialog, result):
+            if self.dialog is cancel:
+                self.dialog = None
+            path = None
+            try:
+                if self.current is choice.target and not cancel.is_cancelled():
+                    path = dialog.open_finish(result).get_path()
+            except self.GLib.Error:
+                pass
+            threading.Thread(target=choice.choose, args=(path,), daemon=True).start()
+
+        self.Gtk.FileDialog(title="Add attachment to Magaya", accept_label="Attach").open(
+            None, cancel, selected)
+
+    def update(self, target, event):
+        if self.closed:
+            return
+        if event == "open" and target.active:
+            self.start(target)
+        elif isinstance(event, attachments.FileChoice):
+            if self.current is target and target.active:
+                self.choose(event)
             else:
-                label.set_text("Copy a file in Files first.")
-
-    def read_clipboard(*_):
-        if clipboard and current and current.active and buttons.get_sensitive():
-            panel.get_clipboard().read_value_async(Gdk.FileList, GLib.PRIORITY_DEFAULT,
-                                                    None, pasted, current)
-
-    def key_pressed(_, key, code, state):
-        if clipboard and key in (Gdk.KEY_v, Gdk.KEY_V) and state & Gdk.ModifierType.CONTROL_MASK:
-            read_clipboard()
-            return True
-        return False
-
-    browse.connect("clicked", choose)
-    paste.connect("clicked", read_clipboard)
-    keys = Gtk.EventControllerKey()
-    keys.connect("key-pressed", key_pressed)
-    panel.add_controller(keys)
-    drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
-    drop.connect("drop", lambda _, value, x, y: submit(value.get_files(), current))
-    panel.add_controller(drop)
-
-    def update(channel, event):
-        nonlocal current
-        if event == "open" and channel.active:
-            current = channel
-            buttons.set_sensitive(True)
-            label.set_text("Drop a file here")
-            panel.present()
-            if os.getenv("HYPRLAND_INSTANCE_SIGNATURE"):
-                GLib.timeout_add(260, lambda: threading.Thread(target=place_panel, daemon=True).start())
-        elif channel is current:
+                event.choose(None)
+        elif target is self.current:
             if event == "close":
-                current = None
-                panel.set_visible(False)
-            elif isinstance(event, list) and clipboard:
-                panel.present()
-                review(channel, event)
-            else:
-                buttons.set_sensitive(True)
-                label.set_text(event)
-
-    return panel, lambda channel, event: GLib.idle_add(update, channel, event)
+                self.stop()
+            elif isinstance(event, list):
+                self.review(target, event)
+            elif event not in ("Cancelled", "Sent • Check the attachment list"):
+                self.notice(event)
 
 
 def start_session(command, password, env):
@@ -335,7 +334,7 @@ def run(archive, route, get_command, client_environment, settings=False):
         box.append(choices)
         sharing = Adw.PreferencesGroup()
         clipboard = Adw.SwitchRow(title="Share clipboard", active=share,
-                                  subtitle="Share text and enable Paste in Add to Magaya")
+                                  subtitle="Share text and paste files in Attachments")
         sharing.add(clipboard)
         exchange = Adw.SwitchRow(title="Attachment folder", active=files,
                                     subtitle="Share only ~/Magaya-Exchange read/write")
@@ -370,7 +369,7 @@ def run(archive, route, get_command, client_environment, settings=False):
             use_files = exchange.get_active()
             use_view = viewer.get_active()
             bridge = None
-            panel = None
+            actions = None
             tmp = tempfile.TemporaryDirectory()
             try:
                 cmd = get_command(route, login, clipboard=enabled, exchange=use_files)
@@ -392,16 +391,18 @@ def run(archive, route, get_command, client_environment, settings=False):
                     win.close()
                     return
                 if use_view and attachments.PLUGIN.is_file():
-                    panel, notify = attachment_panel(app, Gtk, GLib, enabled)
+                    actions = AttachmentActions(Gtk, GLib)
                     bridge = attachments.Bridge(tmp.name, cmd, env,
                                             Path.home() / "Magaya-Exchange" if use_files else None,
-                                            notify, enabled)
+                                            actions.notify, enabled)
                 child = start_session(cmd, password, env)
+                if actions:
+                    actions.pid = child.pid
             except (ValueError, OSError) as exc:
                 if bridge:
                     bridge.close()
-                if panel:
-                    panel.destroy()
+                if actions:
+                    actions.close()
                 tmp.cleanup()
                 return error(str(exc))
             finally:
@@ -430,8 +431,8 @@ def run(archive, route, get_command, client_environment, settings=False):
                     return True
                 if bridge:
                     bridge.close()
-                if panel:
-                    panel.destroy()
+                if actions:
+                    actions.close()
                 tmp.cleanup()
                 if status in (0, 12):  # normal exit or ERRINFO_LOGOFF_BY_USER
                     app.quit()

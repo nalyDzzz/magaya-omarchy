@@ -227,6 +227,43 @@ class ViewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 attachments.snapshot(link)
 
+    def test_add_dialog_stream_precedes_completion(self):
+        sent = []
+        target = attachments.Upload(sent.append, lambda *_: None)
+        target.activate(True)
+        choice = attachments.FileChoice(target, sent.append)
+        path = self.folder / "Sample 1.pdf"
+        path.write_bytes(b"%PDF-test")
+        self.assertFalse(choice.load())
+        choice.choose(path)
+        self.assertEqual(sent, [frame(15, b"C:\\Exchange\\Sample 1.pdf\0")])
+        path.write_bytes(b"changed")
+        self.assertTrue(choice.load())
+        self.assertEqual(sent[1:], [
+            frame(11, struct.pack("<I", 9) + b"Sample 1.pdf\0"),
+            frame(1, b"Sample 1.pdf\0"), frame(2, b"%PDF-test"), frame(3),
+            struct.pack("<BI", 16, 0)])
+        self.assertFalse(choice.load())
+
+    def test_cancelled_or_stale_dialog(self):
+        sent = []
+        target = attachments.Upload(sent.append, lambda *_: None)
+        target.activate(True)
+        path = self.folder / "sample.pdf"
+        path.write_bytes(b"private")
+        choice = attachments.FileChoice(target, sent.append)
+        choice.choose(None)
+        choice.choose(path)
+        self.assertFalse(choice.load())
+        self.assertEqual(sent, [frame(15, b"\0")])
+        choice = attachments.FileChoice(target, sent.append)
+        choice.choose(path)
+        target.activate(False)
+        self.assertFalse(choice.load())
+        self.assertNotIn(b"private", b"".join(sent))
+        choice.close()
+        self.assertIsNone(choice.selection)
+
     @unittest.skipUnless(hasattr(socket, "AF_UNIX") and hasattr(socket, "SOCK_SEQPACKET"),
                          "Linux socket required")
     def test_duplex_channel(self):
