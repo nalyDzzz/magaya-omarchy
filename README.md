@@ -2,7 +2,7 @@
 
 This unofficial prototype opens the existing cloud-hosted Windows application through a Linux RemoteApp client. The goal is to get Explorer and its dialogs as individual windows in Hyprland. The Linux client uses XWayland. Magaya still runs in the cloud and needs a working connection.
 
-**Tested on Omarchy 4.6.3 with FreeRDP 3.33.1 in VirtualBox.** The installed launcher signed in automatically using the desktop keyring. **View** opened an existing shipment PDF directly in GNOME Papers. **Export** saved an identical copy to the exchange folder. Both clipboard settings passed simulated sign-ins. Live clipboard, printing, other file types and email workflows still need testing.
+**Tested on Omarchy 4.6.3 with FreeRDP 3.33.1 in VirtualBox.** The launcher signed in automatically using the desktop keyring. **View** opened a shipment PDF in GNOME Papers and an existing Excel workbook in LibreOffice Calc. A sample DOCX sent through the local attachment receiver opened read-only in Writer. **Export** saved an identical copy of the PDF to the exchange folder. Live Word attachments, clipboard, printing and email workflows still need testing.
 
 ## First launch
 
@@ -51,6 +51,8 @@ Select a document in **Attachments** and click **View**. The launcher opens a te
 | PDF | GNOME Papers |
 | Excel workbook (.xlsx) | LibreOffice Calc |
 | Word document (.docx) | LibreOffice Writer |
+
+On Hyprland 0.57 the launcher tries to float and center just the Calc or Writer window for the temporary attachment. This keeps the shipment dialog from covering the document. It uses [Hyprland window dispatchers](https://wiki.hypr.land/0.57.0/configuring/core/dispatchers/) without changing your desktop configuration.
 
 If you need Office viewers on a new installation, run `sudo pacman -S --needed libreoffice-fresh`. The **View attachments locally** switch in **Magaya Settings** lets the remote session open these file types without further confirmation. It defaults on when the add-in is installed. Changes apply on the next connection.
 

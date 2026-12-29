@@ -30,6 +30,9 @@ def office_file(word=False, macro=False):
 
 class ViewTests(unittest.TestCase):
     def setUp(self):
+        env = patch.dict("os.environ", HYPRLAND_INSTANCE_SIGNATURE="")
+        env.start()
+        self.addCleanup(env.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
@@ -78,6 +81,20 @@ class ViewTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), data)
                 self.assertFalse(path.stat().st_mode & 0o222)
                 path.chmod(0o600)
+
+    def test_only_the_matching_office_window_floats(self):
+        with patch("attachments.time.sleep"), patch("attachments.subprocess.run") as run:
+            run.return_value.stdout = b'''[
+                {"title":"budget.xlsx - Calc","class":"libreoffice-calc","address":"0x1234"},
+                {"title":"Magaya-random.xlsx - Calc","class":"other","address":"0x5678"},
+                {"title":"Magaya-random.xlsx (read-only)","class":"libreoffice-calc","address":"0xabcd"}
+            ]'''
+            attachments.float_viewer("Magaya-random.xlsx")
+            self.assertEqual(run.call_count, 2)
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[:2], ["hyprctl", "eval"])
+            self.assertIn("address:0xabcd", cmd[2])
+            self.assertNotIn("Magaya", cmd[2])
 
     def test_invalid_office_files_never_launch(self):
         for name, data in ((b"x.docx", office_file()), (b"x.xlsx", office_file(word=True)),

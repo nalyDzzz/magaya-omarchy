@@ -1,6 +1,7 @@
 """Local document viewing and export for Magaya RemoteApp dynamic channels."""
 
 import http.client
+import json
 import os
 from pathlib import Path
 import re
@@ -150,6 +151,32 @@ def valid_document(path):
         return False
 
 
+def float_viewer(name):
+    """Avoid tiling under the floating RemoteApp dialog on Hyprland 0.57."""
+    # Writer and Calc acquire the document title after the window is mapped.
+    # Only act on the random local name. Never interpolate titles into Lua.
+    try:
+        for _ in range(40):
+            time.sleep(0.3)
+            clients = subprocess.run(["hyprctl", "-j", "clients"], timeout=1,
+                                     capture_output=True, check=True)
+            for window in json.loads(clients.stdout):
+                if (window.get("class") not in ("libreoffice-calc", "libreoffice-writer")
+                        or not window.get("title", "").startswith(name + " ")):
+                    continue
+                address = window.get("address", "")
+                if window.get("floating") or not re.fullmatch("0x[0-9a-fA-F]+", address):
+                    return
+                script = (f'local w="address:{address}"; '
+                          'hl.dispatch(hl.dsp.window.float({action="set",window=w})); '
+                          'hl.dispatch(hl.dsp.window.center({window=w})); '
+                          'hl.dispatch(hl.dsp.window.alter_zorder({window=w,mode="top"}))')
+                subprocess.run(["hyprctl", "eval", script], timeout=2, capture_output=True)
+                return
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass  # Window placement is optional.
+
+
 def show(path):
     if not valid_document(path):
         raise ValueError("Invalid or unsupported attachment")
@@ -158,6 +185,8 @@ def show(path):
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if result.returncode:
         raise ValueError("Document viewer unavailable")
+    if path.suffix in OFFICE_PARTS and os.getenv("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
+        threading.Thread(target=float_viewer, args=(path.name,), daemon=True).start()
 
 
 class Receiver:
