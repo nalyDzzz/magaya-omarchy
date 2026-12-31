@@ -14,25 +14,33 @@ Transfer the file privately to Omarchy as `~/Downloads/Explorer.rdp`. The launch
 
 ### 2. Install on Omarchy
 
-Run these commands in a terminal in your Omarchy desktop session. If you downloaded the [release source ZIP](https://github.com/nalyDzzz/magaya-omarchy/releases/latest), extract it and open a terminal in the extracted folder instead of running the `git clone` and `cd` commands.
+Run these commands as your normal desktop user. If you downloaded the [release source ZIP](https://github.com/nalyDzzz/magaya-omarchy/releases/latest), extract the whole folder, open a terminal there and run just the last command.
 
 ```bash
-sudo pacman -S --needed git python freerdp xorg-xwayland python-gobject gtk4 libadwaita libsecret gnome-keyring papers wl-clipboard gcc libx11
 git clone https://github.com/nalyDzzz/magaya-omarchy.git
 cd magaya-omarchy
-chmod 600 "$HOME/Downloads/Explorer.rdp"
-python3 -I magaya.py --build "$HOME/Downloads/Explorer.rdp" &&
-    python3 -I Magaya-Omarchy.pyz --check &&
-    python3 -I Magaya-Omarchy.pyz --install
+bash install.sh --attachments
 ```
 
-**Keep the RDP file and the generated `Magaya-Omarchy.pyz` private.** The build copies three routing values into the launcher. It leaves out the original profile, username and credentials. If you built on Windows, install the dependencies above, run `chmod 600 Magaya-Omarchy.pyz` in the archive's directory and run the last two Python commands there.
+The installer looks for `~/Downloads/Explorer.rdp`. If your file is elsewhere, pass its path. Either of these commands works with the corresponding input.
 
-The check runs offline. The installer builds the small X11 drop helper locally with gcc and libX11. Look for `xfreerdp3 found`, `Desktop libraries found` and `X11 display set`. Installation does not start a connection. Save work in any existing Magaya session before reconnecting.
+```bash
+bash install.sh --attachments "$HOME/Downloads/My Explorer.rdp"
+bash install.sh --attachments "$HOME/Downloads/Magaya-Omarchy.pyz"
+```
+
+**Keep your profile and launcher private.** Restrict access to your input file, for example with `chmod 600 "$HOME/Downloads/Explorer.rdp"`. The installer reads three routing values from your input and builds a private launcher from this checkout. It leaves out the original profile, username and credentials. It never runs code from an input archive.
+
+The script asks for sudo to install missing packages with pacman and, with `--attachments`, to install the [FreeRDP add-in](#open-pdfs-excel-workbooks-and-word-documents) for all users. Omit that flag for a launcher-only install. This leaves any existing add-in in place. The profile check runs offline and installation does not start a session.
+
+To update from a Git clone with your current connection, save your work, close Magaya and run the following in the repository. The installer leaves your desktop settings and keyring alone.
+
+```bash
+git pull --ff-only
+bash install.sh --attachments "$HOME/.local/share/magaya-explorer/launcher.pyz"
+```
 
 ### 3. Choose your integrations and sign in
-
-For **View**, **Add…**, drag and drop, and file paste, [install the attachment add-in](#open-pdfs-excel-workbooks-and-word-documents) before connecting. You can also install it later and reconnect.
 
 Open **Magaya Explorer** in the Omarchy application menu. Enter your full **Magaya Cloud** username (commonly `NETWORKID.username@magayacloud.com`) and cloud password. The launcher sends credentials to FreeRDP through a private pipe. No terminal is required. If prompted to download the Windows client update, press Escape.
 
@@ -44,22 +52,7 @@ To change the saved password, open **Magaya Settings**, enter the new password a
 
 ## Open PDFs, Excel workbooks and Word documents
 
-Build the optional FreeRDP add-in from the same launcher archive you created above. Run these commands once from the directory containing the archive, then reconnect from **Magaya Explorer**. Only the final install command for the compiled library needs elevation after installing the build tools.
-
-```bash
-sudo pacman -S --needed gcc pkgconf
-(
-    set -e
-    build=$(mktemp -d)
-    python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract("mgview.c", sys.argv[2])' Magaya-Omarchy.pyz "$build"
-    cd "$build"
-    cc -shared -pthread -fPIC -O2 -Wall -Wextra mgview.c $(pkg-config --cflags --libs freerdp3 winpr3) -o libmgview-client.so
-    sudo install -Dm755 libmgview-client.so /usr/lib/freerdp3/libmgview-client.so
-    rm -- mgview.c libmgview-client.so
-    cd /
-    rmdir "$build"
-)
-```
+The optional add-in enables **View**, **Add…**, drag and drop, and file paste. If you skipped it, rerun the installer with `--attachments` and reconnect. The script builds the add-in locally and installs it at `/usr/lib/freerdp3/libmgview-client.so`.
 
 Select a document in **Attachments** and click **View**. The launcher opens a temporary read-only copy using the default Linux app for its format. On a normal disconnect the launcher removes the session directory. The viewer may retain recent document history. Use **Export** to keep a copy. Changes to a local copy do not update a shipment.
 
@@ -77,7 +70,7 @@ The launcher accepts transfers up to 64 MiB each. It checks PDF headers and the 
 
 ## Add a local attachment
 
-Use the graphical launcher with **View and add attachments** enabled. When upgrading from v0.3, rerun `--install` and reconnect. When upgrading from v0.2, install the new launcher and rebuild the add-in above. The earlier add-in supports viewing and export only. You can leave **Attachment folder** off.
+Use the graphical launcher with **View and add attachments** enabled. You can leave **Attachment folder** off.
 
 Open the intended record and select **Attachments**. You can now work directly in Magaya without a floating drop panel.
 
@@ -99,7 +92,7 @@ Enable **Attachment folder** in **Magaya Settings**, save and reconnect once. Th
 
 ## Troubleshooting
 
-The terminal version is still available for troubleshooting with `python3 -I Magaya-Omarchy.pyz`. For the tested account, leave `GatewayDomain` blank by pressing Enter and enter the cloud password at `GatewayPassword`. The username and routing values may appear in the local process list in this mode. Keep the terminal running until you close the session.
+The terminal version is still available for troubleshooting with `python3 -I ~/.local/share/magaya-explorer/launcher.pyz`. For the tested account, leave `GatewayDomain` blank by pressing Enter and enter the cloud password at `GatewayPassword`. The username and routing values may appear in the local process list in this mode. Keep the terminal running until you close the session.
 
 If the service requires a browser login, additional verification or a managed client that FreeRDP cannot complete, use Magaya's supported sign-in flow and check with your administrator. If certificate validation fails, verify the route and trust chain with support. Avoid repeated login attempts.
 
@@ -155,7 +148,7 @@ The gateway supplied the GoDaddy DV R1v1 certificate but the guest needed the R1
 
 ## Build or refresh the route on Windows
 
-Keep both supplied `.crt` files, `desktop.py`, `attachments.py`, `mgview.c`, `mgdrop.c` and `magaya-explorer.svg` alongside `magaya.py`. After a successful launch in the official app, run the following from the source folder in PowerShell. It replaces the local package. Transfer the new file and run `--install` again to update the menu copy. Rebuild the add-in if its source changes.
+Keep both supplied `.crt` files, `desktop.py`, `attachments.py`, `mgview.c`, `mgdrop.c` and `magaya-explorer.svg` alongside `magaya.py`. After a successful launch in the official app, run the following from the source folder in PowerShell. It replaces the local package. Transfer the new file privately to Omarchy and [run the installer with its path](#2-install-on-omarchy).
 
 ```powershell
 $profiles = @(Get-ChildItem "$env:APPDATA\Magaya Cloud" -Filter 'cpub-ExpExpl-*.rdp')

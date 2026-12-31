@@ -92,7 +92,16 @@ def read_profile(path):
 
 
 def build(profile, output):
-    route = read_profile(profile)
+    if profile.suffix.lower() == ".pyz":
+        # Rebuild from trusted local source, never run code from the input archive.
+        with zipfile.ZipFile(profile) as previous:
+            with previous.open("route.json") as stream:
+                data = stream.read(4097)
+            if len(data) > 4096:
+                raise ValueError("Oversized connection profile.")
+            route = validate(json.loads(data))
+    else:
+        route = read_profile(profile)
     # No original file, signscope, account, credentials, or arbitrary RDP directives.
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         archive = Path(tmp) / "launcher.pyz"
@@ -195,7 +204,7 @@ def main():
     actions.add_argument("--install", action="store_true", help="add an Omarchy menu entry")
     archive = Path(sys.argv[0]).resolve()
     actions.add_argument("--build", type=Path, metavar="PROFILE",
-                         help="package a trusted Explorer RDP file" if archive.suffix == ".py" else argparse.SUPPRESS)
+                         help="package a trusted Explorer .rdp or reuse a .pyz route" if archive.suffix == ".py" else argparse.SUPPRESS)
     parser.add_argument("--clipboard", action="store_true", help="share clipboard except files")
     parser.add_argument("--printers", action="store_true", help="request printer redirection")
     parser.add_argument("--exchange", action="store_true", help="share ~/Magaya-Exchange read/write")

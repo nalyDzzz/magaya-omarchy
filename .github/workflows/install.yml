@@ -1,0 +1,50 @@
+name: Arch installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [install.sh, .github/workflows/install.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: shellcheck install.sh
+      - name: Install and upgrade as a desktop user inside a disposable Arch container
+        run: |
+          docker run --rm -i -v "$PWD:/src:ro" archlinux:base bash -eu <<'ARCH'
+          pacman -Syu --noconfirm --needed python sudo
+          useradd -m tester
+          echo 'tester ALL=(root) NOPASSWD: /usr/bin/pacman, /usr/bin/install' > /etc/sudoers.d/tester
+          chmod 440 /etc/sudoers.d/tester
+          cd /src
+          runuser -u tester -- bash -eu <<'TEST'
+          mkdir -p "$HOME/Downloads"
+          python3 -B -c 'from test_magaya import PROFILE; print(PROFILE)' > "$HOME/Downloads/Explorer.rdp"
+          cd "$HOME"
+          if bash /src/install.sh missing.rdp; then exit 1; fi
+          # Accept pacman's default providers and installation prompt in the container.
+          printf '\n%.0s' {1..25} | bash /src/install.sh
+          app=$HOME/.local/share/magaya-explorer
+          test -x "$app/mgdrop"
+          test "$(stat -c %a "$app/launcher.pyz")" = 600
+          test -f "$HOME/.local/share/applications/magaya-explorer.desktop"
+          test ! -e /usr/lib/freerdp3/libmgview-client.so
+          cp "$app/launcher.pyz" "old launcher.pyz"
+          printf '\n%.0s' {1..25} | bash /src/install.sh --attachments "old launcher.pyz"
+          test -s /usr/lib/freerdp3/libmgview-client.so
+          python3 -I "$app/launcher.pyz" --check | grep -F 'Desktop libraries found'
+          printf 'invalid\n' > bad.rdp
+          if bash /src/install.sh bad.rdp </dev/null; then exit 1; fi
+          python3 -I "$app/launcher.pyz" --check
+          test -z "$(find /tmp -maxdepth 1 -name 'magaya-install.*' -print -quit)"
+          TEST
+          ARCH

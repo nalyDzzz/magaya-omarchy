@@ -56,6 +56,24 @@ class LauncherTests(unittest.TestCase):
                     self.assertEqual(set(route), {"host", "gateway", "broker"})
                     self.assertNotIn(b"NEVER_COPY", self.archive.read_bytes())
 
+    def test_rebuild_uses_only_validated_routing_data(self):
+        previous = self.home / "Windows launcher.pyz"
+        for data in (json.dumps(self.route), '{"host":"invalid.example"}', " " * 4096 + json.dumps(self.route)):
+            with zipfile.ZipFile(previous, "w") as package:
+                package.writestr("route.json", data)
+                package.writestr("__main__.py", "NEVER_COPY")
+                package.writestr("mgview.c", "NEVER_COPY")
+            if data == json.dumps(self.route):
+                magaya.build(previous, self.archive)
+                self.assertNotIn(b"NEVER_COPY", self.archive.read_bytes())
+                with zipfile.ZipFile(self.archive) as package:
+                    self.assertEqual(json.loads(package.read("route.json")), self.route)
+                original = self.archive.read_bytes()
+            else:
+                with self.assertRaises(ValueError):
+                    magaya.build(previous, self.archive)
+                self.assertEqual(self.archive.read_bytes(), original)
+
     def test_unexpected_profile(self):
         for before, after in [("||ExpExpl", "||Other"), ("magayacloud.com", "magayacloud.com.example"),
                               ("cmdline:s:", "cmdline:s:run"), ("3389", "4444"),
