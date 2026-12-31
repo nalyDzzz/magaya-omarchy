@@ -29,7 +29,8 @@ SUMS
         fail "Download verification failed. Stop here and retry with a fresh installer."
 )
 
-main() {
+# Confine the terminal redirection to a subshell so sh finishes at the pipe's EOF.
+main() (
     # A checkout or extracted release already has the complete source.
     case $0 in
         install.sh|*/install.sh)
@@ -83,6 +84,6 @@ main() {
     set -- -- "$profile"
     if [ "$mode" = yes ]; then set -- --attachments "$@"; fi
     bash "$work/install-local.bash" "$@"
-}
+)
 
 main "$@"

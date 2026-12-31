@@ -44,7 +44,8 @@ jobs:
           assert child.exitstatus == 0
           PY
           }
-          terminal 'curl -fsSL https://raw.githubusercontent.com/nalyDzzz/magaya-omarchy/main/install.sh | sh'
+          # Pin the bootstrap so a cached main URL cannot test an older revision.
+          terminal 'curl -fsSL https://raw.githubusercontent.com/nalyDzzz/magaya-omarchy/${{ github.sha }}/install.sh | sh'
           app=$HOME/.local/share/magaya-explorer
           test -x "$app/mgdrop"
           test "$(stat -c %a "$app/launcher.pyz")" = 600
