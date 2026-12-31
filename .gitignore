@@ -5,6 +5,7 @@ __pycache__/
 *.pyz.*
 route.json
 preferences.json
+cloud.json
 .env
 .env.*
 *.so

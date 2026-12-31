@@ -3,10 +3,10 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: bash install.sh [--attachments] [PROFILE.rdp | LAUNCHER.pyz]
+Usage: bash install.sh [--attachments] [--cloud | PROFILE.rdp | LAUNCHER.pyz]
 
-Run as your desktop user on Omarchy. The default input is ~/Downloads/Explorer.rdp.
-Only use a trusted Explorer profile or a private launcher you built yourself.
+New installations discover Explorer at sign-in. Updates keep your current mode.
+  --cloud        Switch an existing installation to automatic discovery.
   --attachments  Build and install the system-wide FreeRDP attachment add-in.
   -h, --help     Show this help.
 EOF
@@ -21,6 +21,7 @@ attachments=false
 while (( $# )); do
     case $1 in
         --attachments) attachments=true ;;
+        --cloud) break ;;
         -h|--help) usage; exit 0 ;;
         --) shift; break ;;
         -*) fail "Unknown option $1. Run bash install.sh --help." ;;
@@ -31,19 +32,26 @@ done
 (( $# <= 1 )) || fail "Specify one Explorer profile or launcher."
 (( EUID != 0 )) || fail "Run as your desktop user without sudo. The installer calls sudo when needed."
 [[ $OSTYPE == linux* ]] || fail "Use this installer on Omarchy Linux."
-profile=${1:-"$HOME/Downloads/Explorer.rdp"}
-[[ -f $profile && -r $profile ]] || fail "Cannot read $profile. Pass the path to your own Explorer .rdp or .pyz file."
-case ${profile,,} in
-    *.rdp|*.pyz) ;;
-    *) fail "Expected an Explorer .rdp or .pyz file." ;;
-esac
-profile=$(realpath -- "$profile")
+profile=${1-}
+if (( $# == 0 )) && [[ -f $HOME/.local/share/magaya-explorer/launcher.pyz ]]; then
+    profile=$HOME/.local/share/magaya-explorer/launcher.pyz
+fi
+build_args=(--build-cloud)
+if [[ -n $profile && $profile != --cloud ]]; then
+    [[ -f $profile && -r $profile ]] || fail "Cannot read $profile."
+    case ${profile,,} in
+        *.rdp|*.pyz) ;;
+        *) fail "Expected an Explorer .rdp or .pyz file." ;;
+    esac
+    profile=$(realpath -- "$profile")
+    build_args=(--build "$profile")
+fi
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 [[ -f $source_dir/magaya.py ]] || fail "Extract or clone the entire repository before running install.sh."
 
 command -v pacman >/dev/null || fail "This installer requires pacman on Omarchy."
 command -v sudo >/dev/null || fail "Install sudo first."
-packages=(python freerdp xorg-xwayland python-gobject gtk4 libadwaita libsecret
+packages=(python python-requests-ntlm freerdp xorg-xwayland python-gobject gtk4 libadwaita libsecret
           gnome-keyring papers wl-clipboard gcc libx11)
 if $attachments; then
     packages+=(pkgconf)
@@ -56,7 +64,7 @@ umask 077
 build=$(mktemp -d /tmp/magaya-install.XXXXXXXX)
 trap 'rm -rf -- "$build"' EXIT
 cd "$build"
-python3 -I "$source_dir/magaya.py" --build "$profile"
+python3 -I "$source_dir/magaya.py" "${build_args[@]}"
 python3 -I Magaya-Omarchy.pyz --check
 command -v xfreerdp3 >/dev/null || fail "The freerdp package must provide xfreerdp3."
 

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [install.sh, install-local.bash, .github/workflows/install.yml]
+    paths: [install.sh, install-local.bash, .github/cloud-smoke.py, .github/workflows/install.yml]
 
 permissions:
   contents: read
@@ -21,14 +21,12 @@ jobs:
       - name: Install and upgrade as a desktop user inside a disposable Arch container
         run: |
           docker run --rm -i -v "$PWD:/src:ro" archlinux:base bash -eu <<'ARCH'
-          pacman -Syu --noconfirm --needed python python-pexpect sudo curl
+          pacman -Syu --noconfirm --needed python python-pexpect sudo curl xorg-server-xvfb
           useradd -m tester
           echo 'tester ALL=(root) NOPASSWD: /usr/bin/pacman, /usr/bin/install' > /etc/sudoers.d/tester
           chmod 440 /etc/sudoers.d/tester
           cd /src
           runuser -u tester -- bash -eu <<'TEST'
-          mkdir -p "$HOME/Downloads"
-          python3 -B -c 'from test_magaya import PROFILE; print(PROFILE)' > "$HOME/Downloads/Explorer.rdp"
           cd "$HOME"
           if bash /src/install.sh missing.rdp; then exit 1; fi
           # Answer the add-in prompt and pacman's defaults as they arrive.
@@ -51,12 +49,20 @@ jobs:
           test "$(stat -c %a "$app/launcher.pyz")" = 600
           test -f "$HOME/.local/share/applications/magaya-explorer.desktop"
           test -s /usr/lib/freerdp3/libmgview-client.so
-          rm "$HOME/Downloads/Explorer.rdp"
+          python3 -I "$app/launcher.pyz" --check | grep -F 'Cloud discovery enabled'
+          Xvfb :88 -screen 0 1280x1024x24 -nolisten tcp &
+          DISPLAY=:88 GSK_RENDERER=cairo timeout 25 python3 -I /src/.github/cloud-smoke.py
           terminal 'sh -s -- --no-attachments < /src/install.sh'
+          python3 -I "$app/launcher.pyz" --check | grep -F 'Cloud discovery enabled'
+          (cd /src && python3 -B -c 'from test_magaya import PROFILE; print(PROFILE)') > demo.rdp
+          bash /src/install.sh demo.rdp
+          python3 -I "$app/launcher.pyz" --check | grep -F 'profile and command validated'
           cp "$app/launcher.pyz" "old launcher.pyz"
           printf '\n%.0s' {1..25} | bash /src/install.sh --attachments "old launcher.pyz"
           test -s /usr/lib/freerdp3/libmgview-client.so
           python3 -I "$app/launcher.pyz" --check | grep -F 'Desktop libraries found'
+          bash /src/install.sh --cloud
+          python3 -I "$app/launcher.pyz" --check | grep -F 'Cloud discovery enabled'
           printf 'invalid\n' > bad.rdp
           if bash /src/install.sh bad.rdp </dev/null; then exit 1; fi
           python3 -I "$app/launcher.pyz" --check

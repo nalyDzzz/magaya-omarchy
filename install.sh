@@ -10,9 +10,10 @@ fail() {
 fetch_source() (
     cd "$work"
     cat > SHA256SUMS <<'SUMS'
-2253c46b4d61308c3912547b85fc4108f52ce6d5466327592f8cf2dec633db87  install-local.bash
-a872e250e5cab3dce42b021caf5c792e5bbfae3e6962a14314c13bd8abf8c063  magaya.py
-7cbfb82ee3823fee131b4811c255c7d81118aa908b2edd0a0cf21c4add290ec8  desktop.py
+757552607bb71b42d9a3f34e5b3d083b5d5af685e9a7859732aa7706d910080f  discovery.py
+f7ea841c0c3bd4077e023f7500940e0b0586928879ea5cad4caee0a873c73fe3  install-local.bash
+73a6551b9b8a56f0f9c4b9229b89f88b5d5a6feadab8135fbe28e5dea2f25daa  magaya.py
+54dcd580ea3f763e038b4836f1ebf7eb552705c8ca9fdbc73f6f253546ada2cd  desktop.py
 c7117326e99a0492bd172e3682abadb8a711958a5a2b13092d9b6df1e79d1b07  attachments.py
 ca01ce03e8f9ccab6b1fb634c8e76b37da53f1d8f84ea6f6e6a5cf844ef12437  mgview.c
 1f9486e847f722e1d73bc23195044c65ad83768351ec366a8b6c53f53c40c3ec  mgdrop.c
@@ -39,7 +40,7 @@ main() (
 
     case ${1-} in
         -h|--help)
-            echo 'Usage: curl -fsSL URL | sh -s -- [--attachments|--no-attachments] [PROFILE.rdp|LAUNCHER.pyz]'
+            echo 'Usage: curl -fsSL URL | sh -s -- [--attachments|--no-attachments] [--cloud|PROFILE.rdp|LAUNCHER.pyz]'
             return ;;
     esac
     [ "$(uname -s)" = Linux ] || fail "Run this in an Omarchy terminal."
@@ -51,22 +52,10 @@ main() (
     case ${1-} in
         --attachments) mode=yes; shift ;;
         --no-attachments) mode=no; shift ;;
+        --cloud) ;;
         -*) fail "Unknown option $1. Use --help for usage." ;;
     esac
     [ "$#" -le 1 ] || fail "Specify only one Explorer profile or launcher."
-    if [ "$#" -eq 1 ]; then
-        profile=$1
-    elif [ -f "$HOME/.local/share/magaya-explorer/launcher.pyz" ]; then
-        echo "Updating Magaya Explorer with your current connection."
-        profile=$HOME/.local/share/magaya-explorer/launcher.pyz
-    elif [ -f "$HOME/Downloads/Explorer.rdp" ]; then
-        profile=$HOME/Downloads/Explorer.rdp
-    else
-        printf 'Path to your trusted Explorer .rdp or private .pyz file (no quotes): '
-        IFS= read -r profile
-        case $profile in \~/*) profile=$HOME/${profile#*/} ;; esac
-    fi
-    [ -f "$profile" ] && [ -r "$profile" ] || fail "Cannot read the profile. Check the path and try again."
     if [ "$mode" = ask ]; then
         printf 'Install the system-wide FreeRDP add-in for viewing and adding attachments? [Y/n] '
         IFS= read -r answer
@@ -81,7 +70,7 @@ main() (
     trap 'rm -rf -- "$work"' EXIT
     trap 'exit 1' HUP INT TERM
     fetch_source
-    set -- -- "$profile"
+    set -- -- "$@"
     if [ "$mode" = yes ]; then set -- --attachments "$@"; fi
     bash "$work/install-local.bash" "$@"
 )

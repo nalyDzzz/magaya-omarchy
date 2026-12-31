@@ -2,41 +2,33 @@
 
 Run Magaya Cloud Explorer in its own windows on Omarchy. FreeRDP connects to the Windows app hosted by Magaya. The launcher adds a desktop sign-in window, optional keyring login, clipboard sharing and local attachment handling on Hyprland through XWayland.
 
-This is an **unofficial community project**. You need an authorized Magaya Cloud account, an internet connection and your own Explorer connection profile. No Magaya software, subscription or connection profile is included.
+This **unofficial community project** requires an authorized Magaya Cloud account and an internet connection. **You can install and sign in entirely from Linux.** New installations discover Explorer when you sign in, with no Windows PC or exported connection file required.
 
 ## Quick start
 
-### 1. Get your Explorer profile
+### 1. Install on Omarchy
 
-Open Explorer once through the official Magaya Cloud app on Windows. Press **Win+R**, enter `%APPDATA%\Magaya Cloud` and look for `cpub-ExpExpl-*.rdp`. If there are multiple files, confirm the right one with your administrator. If you have no Windows access, ask your administrator for a trusted Explorer profile for your deployment.
-
-Transfer the file privately to Omarchy as `~/Downloads/Explorer.rdp`. The launcher validates selected fields but does not verify the RDP signature. Only use a profile from a trusted source. You can also [build on Windows](#build-or-refresh-the-route-on-windows) and transfer just the resulting archive.
-
-### 2. Install on Omarchy
-
-Open a terminal in Omarchy as your normal desktop user and run this command. No Git clone is needed.
+Open a terminal as your normal desktop user and run this command.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nalyDzzz/magaya-omarchy/main/install.sh | sh
 ```
 
-The installer uses `~/Downloads/Explorer.rdp` on a new machine. If it is missing, enter the path to your trusted `.rdp` or private `.pyz` when prompted. Press **Enter** to include the [attachment add-in](#open-pdfs-excel-workbooks-and-word-documents) or type **n** to skip it. The installer calls sudo for pacman and the system-wide add-in. It does not sign in.
+Press **Enter** to include the [attachment add-in](#open-pdfs-excel-workbooks-and-word-documents) or type **n** to skip it. The installer uses sudo for pacman and the system-wide add-in. Enter your Magaya password only in the desktop app.
 
-**To update**, close Magaya and run the same command again. The installer reuses your installed connection before checking Downloads. To select a different profile explicitly, pass it after the options.
+**To update**, close Magaya and run the same command. Updates preserve your connection mode. If you already installed with a fixed Windows profile and want to switch to discovery, first forget your saved password in **Magaya Settings**, then run the following. The two modes have separate preferences and keyring entries.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/nalyDzzz/magaya-omarchy/main/install.sh | sh -s -- --attachments "$HOME/Downloads/My Explorer.rdp"
+curl -fsSL https://raw.githubusercontent.com/nalyDzzz/magaya-omarchy/main/install.sh | sh -s -- --cloud
 ```
-
-**Keep your profile and launcher private.** The build uses only three routing values. It leaves out the username and credentials and never executes code from an input archive.
 
 The one-liner executes the [installer from the main branch](https://github.com/nalyDzzz/magaya-omarchy/blob/main/install.sh). It verifies the downloaded files against checksums in that script before running the build. To inspect a release first, download the [source ZIP](https://github.com/nalyDzzz/magaya-omarchy/releases/latest), extract it and run `bash install.sh --attachments` inside that folder. Omit `--attachments` for a local launcher-only install. Skipping the add-in leaves any previously installed copy in place.
 
-### 3. Choose your integrations and sign in
+### 2. Sign in
 
-Open **Magaya Explorer** in the Omarchy application menu. Enter your full **Magaya Cloud** username (commonly `NETWORKID.username@magayacloud.com`) and cloud password. The launcher sends credentials to FreeRDP through a private pipe. No terminal is required. If prompted to download the Windows client update, press Escape.
+Open **Magaya Explorer** in the Omarchy application menu. Enter your full **Magaya Cloud** username in the form `NETWORKID.username@magayacloud.com` and your cloud password. The number before the first dot identifies your network. The launcher looks up your deployment and requests your published Explorer application at each sign-in. The launcher sends credentials to FreeRDP through a private pipe. No terminal is required. If prompted to download the Windows client update, press Escape.
 
-**Remember password** also remembers the username. It saves the password in the desktop keyring for this account and connection profile. When the keyring is unlocked, anyone using your Linux session can open Magaya as you. On another machine or after a route change, enter the password again.
+**Remember password** also remembers the username. It saves the password in the desktop keyring for this account and connection mode. When the keyring is unlocked, anyone using your Linux session can open Magaya as you. On another machine or after changing modes, enter the password again.
 
 To change the saved password, open **Magaya Settings**, enter the new password and click **Save settings**. To forget it, uncheck **Remember password** and save. Leave the password field blank and the checkbox checked to keep the current password when changing sharing options.
 
@@ -84,7 +76,7 @@ Enable **Attachment folder** in **Magaya Settings**, save and reconnect once. Th
 
 ## Troubleshooting
 
-The terminal version is still available for troubleshooting with `python3 -I ~/.local/share/magaya-explorer/launcher.pyz`. For the tested account, leave `GatewayDomain` blank by pressing Enter and enter the cloud password at `GatewayPassword`. The username and routing values may appear in the local process list in this mode. Keep the terminal running until you close the session.
+For a fixed profile only, the terminal version is available for troubleshooting with `python3 -I ~/.local/share/magaya-explorer/launcher.pyz`. For the tested account, leave `GatewayDomain` blank by pressing Enter and enter the cloud password at `GatewayPassword`. The username and routing values may appear in the local process list in this mode. Keep the terminal running until you close the session.
 
 If the service requires a browser login, additional verification or a managed client that FreeRDP cannot complete, use Magaya's supported sign-in flow and check with your administrator. If certificate validation fails, verify the route and trust chain with support. Avoid repeated login attempts.
 
@@ -104,7 +96,7 @@ Before uninstalling or replacing a connection profile, forget any saved password
 - `~/.local/share/magaya-explorer/launcher.pyz` and `~/.local/share/magaya-explorer/mgdrop`
 - `magaya-explorer.desktop`, `magaya-settings.desktop` and `magaya-attachments.desktop` under `~/.local/share/applications/`
 - `~/.local/share/icons/hicolor/scalable/apps/magaya-explorer.svg`
-- `~/.config/magaya-explorer/preferences.json` (optional username and switches only)
+- `~/.config/magaya-explorer/cloud.json` for discovery and `preferences.json` in that directory for fixed profiles (optional username and switches only)
 - `/usr/lib/freerdp3/libmgview-client.so` (optional system add-in, remove with sudo after closing the session)
 
 ## Tested setup
@@ -114,7 +106,7 @@ On Omarchy 4.6.3 with FreeRDP 3.33.1 in VirtualBox, we tested keyring login, tex
 ## Test before moving your workflow
 
 1. Open a known record without changing it. Check dialogs, keyboard shortcuts, focus, scaling and reconnecting after sleep. Test each monitor you use.
-2. For the graphical launcher, try copying harmless text both ways with **Share clipboard** enabled. In terminal mode all three integrations start off. Enable them individually by appending a flag to the terminal command.
+2. For the graphical launcher, try copying harmless text both ways with **Share clipboard** enabled. In fixed-profile terminal mode all three integrations start off. Enable them individually by appending a flag to the terminal command.
 
    | Flag | What to test |
    | --- | --- |
@@ -126,9 +118,9 @@ On Omarchy 4.6.3 with FreeRDP 3.33.1 in VirtualBox, we tested keyring login, tex
 
 ## How it works
 
-The Windows Electron client discovers your deployment, authenticates to an RD Web feed, selects the published app and downloads or refreshes a signed RDP file. It prepares Windows credentials and starts Microsoft Remote Desktop. The installed profile enables RemoteApp for `||ExpExpl` and requests all local drives, clipboard and printers.
+The launcher sends the numeric network ID to Magaya Cloud's HTTPS deployment lookup. It checks the returned network and domain before authenticating to RD Web using NTLM via `python-requests-ntlm`. It reads the application feed and fetches the published Explorer profile from that same origin. It does not follow HTTP redirects. The feed ticket and downloaded profile stay in memory. The launcher validates the application alias, gateway and routing fields before asking FreeRDP to connect. It never runs arbitrary RDP directives.
 
-The prototype uses a snapshot of the destination, gateway and load-balancing string. It requests the same Explorer alias through the gateway with network-level authentication and certificate checks. It forces gateway use instead of Windows gateway auto-detection. It does not implement the vendor's discovery, account management or feed refresh. It does not verify the original RDP file signature. Build only from a trusted profile generated by the official client.
+Live discovery matched all three routing values from a known working Windows profile on one deployment. This integration is unofficial. If your deployment requires browser-based sign-in, MFA or a different login format, check with your administrator. Avoid repeated attempts after a rejected login.
 
 The local drop helper uses [Hyprland’s Xdnd proxy support](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/xwayland/Dnd.cpp). It registers an unmapped proxy on the active FreeRDP window for the lifetime of the Attachments tab. It requests the URI list on drag entry because waiting until release can return a stale clipboard path on Hyprland 0.57.2. Late responses are ignored. Confirm the displayed path before sending.
 
@@ -138,9 +130,15 @@ The optional add-in uses the [FreeRDP dynamic virtual channel API](https://githu
 
 The gateway supplied the GoDaddy DV R1v1 certificate but the guest needed the R1-to-G2 cross-certificate to complete the chain. The launcher includes the two intermediate certificates from [GoDaddy's repository](https://certs.godaddy.com/repository/) and checks their published DER fingerprints. It combines them with the guest's current CA bundle in a temporary file for FreeRDP only. Certificate rejection stays enabled. The OS trust store is unchanged.
 
-## Build or refresh the route on Windows
+## Optional fixed profile
 
-Keep both supplied `.crt` files, `desktop.py`, `attachments.py`, `mgview.c`, `mgdrop.c` and `magaya-explorer.svg` alongside `magaya.py`. After a successful launch in the official app, run the following from the source folder in PowerShell. It replaces the local package. Transfer the new file privately to Omarchy and [run the installer with its path](#2-install-on-omarchy).
+If your deployment cannot use discovery, you can still install with a trusted Explorer `.rdp` or an existing private `.pyz`. This skips the lookup and feed sign-in. Pass the file explicitly after the installer options.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nalyDzzz/magaya-omarchy/main/install.sh | sh -s -- --attachments "$HOME/Downloads/Explorer.rdp"
+```
+
+The installer validates the routing fields but does not verify the RDP signature. Keep these files private and only import profiles from a trusted source. On Windows the official client normally saves `cpub-ExpExpl-*.rdp` under `%APPDATA%\Magaya Cloud`. You can optionally build the private launcher in PowerShell from the full source folder, transfer it privately to Omarchy and pass its path in place of the RDP file.
 
 ```powershell
 $profiles = @(Get-ChildItem "$env:APPDATA\Magaya Cloud" -Filter 'cpub-ExpExpl-*.rdp')

@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import threading
 import attachments
+import discovery
 
 
 def gtk_modules():
@@ -42,7 +43,7 @@ def save_preferences(path, username, clipboard, auto=False, attachments=False, v
 
 
 def keyring(action, route, username, password=None):
-    """Only the app-specific item for this exact account and destination."""
+    """Scope to the exact account and either automatic discovery or a fixed route."""
     if not username or action not in ("lookup", "store", "clear"):
         raise ValueError("Choose a Magaya account first.")
     key = hashlib.sha256(json.dumps([route, username], sort_keys=True).encode()).hexdigest()
@@ -275,7 +276,7 @@ def start_session(command, password, env):
     return child
 
 
-def run(archive, route, get_command, client_environment, settings=False):
+def run(archive, route, get_command, client_environment, settings, parse_profile):
     try:
         Adw, GLib, Gtk = gtk_modules()
     except (ImportError, ValueError):
@@ -284,7 +285,7 @@ def run(archive, route, get_command, client_environment, settings=False):
                             "Install python-gobject, gtk4 and libadwaita to sign in."])
         return 1
 
-    prefs = Path.home() / ".config/magaya-explorer/preferences.json"
+    prefs = Path.home() / ".config/magaya-explorer" / ("cloud.json" if route is None else "preferences.json")
     app = Adw.Application(application_id="local.magaya.Settings" if settings else "local.magaya.Explorer")
 
     def activate(app):
@@ -316,6 +317,11 @@ def run(archive, route, get_command, client_environment, settings=False):
         title = Gtk.Label(label=label)
         title.add_css_class("title-1")
         box.append(title)
+        if route is None:
+            hint = Gtk.Label(label="Use your full cloud login, e.g. 12345.name@magayacloud.com",
+                             max_width_chars=42, wrap=True)
+            hint.add_css_class("dim-label")
+            box.append(hint)
         group = Adw.PreferencesGroup()
         name = Adw.EntryRow(title="Cloud username", text=saved_user)
         name.set_tooltip_text("Use your full login, e.g. 12345.name@magayacloud.com")
@@ -358,29 +364,79 @@ def run(archive, route, get_command, client_environment, settings=False):
             win.present()
 
         def connect(*_, automatic=False):
+            if not box.get_sensitive():
+                return
             login = name.get_text().strip()
             if not login:
                 name.grab_focus()
                 return error("Enter your full Magaya Cloud username.")
             if not settings and (not shutil.which("xfreerdp3") or not os.environ.get("DISPLAY")):
                 return error("FreeRDP 3 and a running XWayland display are required.")
+            password = secret.get_text()
+            secret.set_text("")
+            try:
+                if route is None:
+                    discovery.network_id(login)
+                elif settings:
+                    get_command(route, login)
+                from_keyring = not password and use_saved(login)
+                if from_keyring:
+                    password = keyring("lookup", route, login)
+                if not settings or auto.get_active():
+                    validate_password(password)
+            except (ValueError, OSError) as exc:
+                return error(str(exc))
+
+            tmp = tempfile.TemporaryDirectory()
+            try:
+                env = client_environment(archive, tmp.name) if not settings else None
+            except (ValueError, OSError) as exc:
+                tmp.cleanup()
+                return error(str(exc))
+
+            def ready(resolved, failure=None):
+                if win.get_application() is None:
+                    tmp.cleanup()
+                    return
+                box.set_sensitive(True)
+                submit.set_label("Save settings" if settings else "Sign in")
+                if failure:
+                    tmp.cleanup()
+                    return error(failure)
+                launch(resolved, login, password, from_keyring, automatic, tmp, env)
+
+            if route is not None or settings:
+                return ready(route)
+
+            def resolve():
+                try:
+                    target = discovery.discover(login, password, env["SSL_CERT_FILE"], parse_profile)
+                except discovery.DiscoveryError as exc:
+                    GLib.idle_add(ready, None, str(exc))
+                else:
+                    GLib.idle_add(ready, target)
+
+            message.set_visible(False)
+            submit.set_label("Finding Explorer…")
+            box.set_sensitive(False)
+            win.present()
+            threading.Thread(target=resolve, daemon=True).start()
+
+        def use_saved(login):
+            return auto.get_active() and saved_auto and saved_user == login
+
+        def launch(resolved, login, password, from_keyring, automatic, tmp, env):
             enabled = clipboard.get_active()
             use_keyring = auto.get_active()
             use_files = exchange.get_active()
             use_view = viewer.get_active()
             bridge = None
             actions = None
-            tmp = tempfile.TemporaryDirectory()
             try:
-                cmd = get_command(route, login, clipboard=enabled, exchange=use_files)
-                password = secret.get_text()
-                if not password and use_keyring and saved_auto and saved_user == login:
-                    password = keyring("lookup", route, login)
-                elif use_keyring:
-                    keyring("store", route, login, password)
                 if not settings:
-                    validate_password(password)
-                    env = client_environment(archive, tmp.name)
+                    cmd = get_command(resolved, login, clipboard=enabled, exchange=use_files)
+                if use_keyring and not from_keyring:
+                    keyring("store", route, login, password)
                 if saved_auto and (not use_keyring or login != saved_user):
                     keyring("clear", route, saved_user)
                 if not automatic:
@@ -405,8 +461,6 @@ def run(archive, route, get_command, client_environment, settings=False):
                     actions.close()
                 tmp.cleanup()
                 return error(str(exc))
-            finally:
-                secret.set_text("")
             win.set_visible(False)
             folder = Path.home() / "Magaya-Exchange"
             seen = document_exports(folder) if use_files else {}

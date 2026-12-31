@@ -58,7 +58,10 @@ def validate(route):
 
 
 def read_profile(path):
-    raw = path.read_bytes()
+    return parse_profile(path.read_bytes())
+
+
+def parse_profile(raw):
     encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
     fields = {}
     for line in raw.decode(encoding).splitlines():
@@ -92,14 +95,18 @@ def read_profile(path):
 
 
 def build(profile, output):
-    if profile.suffix.lower() == ".pyz":
+    if profile is None:
+        route = None
+    elif profile.suffix.lower() == ".pyz":
         # Rebuild from trusted local source, never run code from the input archive.
         with zipfile.ZipFile(profile) as previous:
             with previous.open("route.json") as stream:
                 data = stream.read(4097)
             if len(data) > 4096:
                 raise ValueError("Oversized connection profile.")
-            route = validate(json.loads(data))
+            route = json.loads(data)
+            if route is not None:
+                validate(route)
     else:
         route = read_profile(profile)
     # No original file, signscope, account, credentials, or arbitrary RDP directives.
@@ -108,6 +115,7 @@ def build(profile, output):
         with zipfile.ZipFile(archive, "w") as bundle:
             bundle.writestr("__main__.py", Path(__file__).read_bytes())
             bundle.writestr("desktop.py", Path(__file__).with_name("desktop.py").read_bytes())
+            bundle.writestr("discovery.py", Path(__file__).with_name("discovery.py").read_bytes())
             bundle.writestr("attachments.py", Path(__file__).with_name("attachments.py").read_bytes())
             bundle.writestr("mgview.c", Path(__file__).with_name("mgview.c").read_bytes())
             bundle.writestr("mgdrop.c", Path(__file__).with_name("mgdrop.c").read_bytes())
@@ -198,11 +206,13 @@ def install(archive):
 
 
 def main():
+    archive = Path(sys.argv[0]).resolve()
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--check", action="store_true", help="validate offline")
     actions.add_argument("--install", action="store_true", help="add an Omarchy menu entry")
-    archive = Path(sys.argv[0]).resolve()
+    actions.add_argument("--build-cloud", action="store_true",
+                         help="discover Explorer at sign-in" if archive.suffix == ".py" else argparse.SUPPRESS)
     actions.add_argument("--build", type=Path, metavar="PROFILE",
                          help="package a trusted Explorer .rdp or reuse a .pyz route" if archive.suffix == ".py" else argparse.SUPPRESS)
     parser.add_argument("--clipboard", action="store_true", help="share clipboard except files")
@@ -212,19 +222,29 @@ def main():
     actions.add_argument("--settings", action="store_true", help="manage saved login and sharing")
     actions.add_argument("--attachments", action="store_true", help="open the attachment folder")
     args = parser.parse_args()
-    if args.build:
+    if args.build or args.build_cloud:
         if archive.suffix != ".py":
             parser.error("Build using the source script magaya.py.")
         build(args.build, Path("Magaya-Omarchy.pyz"))
-        print("Created private Magaya-Omarchy.pyz with three routing fields.")
+        print("Created Magaya-Omarchy.pyz.")
         return 0
     if archive.suffix != ".pyz":
-        parser.error("Build with --build PROFILE first, then run the .pyz file.")
+        parser.error("Build with --build-cloud or --build PROFILE first, then run the .pyz file.")
     with zipfile.ZipFile(archive) as bundle:
-        route = validate(json.loads(bundle.read("route.json")))
+        route = json.loads(bundle.read("route.json"))
+        if route is not None:
+            validate(route)
     if args.check:
-        get_command(route, "test@example.invalid")
-        print("Magaya Explorer profile and command validated offline. No login attempted.")
+        if route is None:
+            print("Cloud discovery enabled. No login attempted.")
+            if sys.platform.startswith("linux"):
+                try:
+                    import requests_ntlm
+                except ImportError:
+                    print("Install python-requests-ntlm for cloud sign-in.")
+        else:
+            get_command(route, "test@example.invalid")
+            print("Magaya Explorer profile and command validated offline. No login attempted.")
         if sys.platform.startswith("linux"):
             for name in ("xfreerdp3",):
                 print(name, "found" if shutil.which(name) else "missing")
@@ -238,9 +258,11 @@ def main():
         return 0
     if args.attachments:
         return subprocess.run(["gio", "open", str(exchange_folder())], check=False).returncode
-    if args.gui or args.settings:
+    if args.gui or args.settings or (route is None and not args.install):
+        if args.clipboard or args.exchange or args.printers:
+            parser.error("Terminal sharing flags require a fixed profile. Use Magaya Settings for desktop sharing.")
         from desktop import run
-        return run(archive, route, get_command, client_environment, args.settings)
+        return run(archive, route, get_command, client_environment, args.settings, parse_profile)
     if not sys.platform.startswith("linux") or not shutil.which("xfreerdp3"):
         raise ValueError("Run on Linux with the Arch freerdp package installed.")
     if args.install:

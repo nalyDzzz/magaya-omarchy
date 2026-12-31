@@ -50,11 +50,22 @@ class LauncherTests(unittest.TestCase):
                 magaya.build(self.profile, self.archive)
                 with zipfile.ZipFile(self.archive) as bundle:
                     self.assertEqual(set(bundle.namelist()), {"__main__.py", "route.json", "desktop.py",
-                                                              "magaya-explorer.svg", "attachments.py", "mgview.c", "mgdrop.c", *magaya.CHAIN})
+                                                              "magaya-explorer.svg", "attachments.py", "discovery.py", "mgview.c", "mgdrop.c", *magaya.CHAIN})
                     route = json.loads(bundle.read("route.json"))
                     self.assertEqual(route, self.route)
                     self.assertEqual(set(route), {"host", "gateway", "broker"})
                     self.assertNotIn(b"NEVER_COPY", self.archive.read_bytes())
+
+    def test_cloud_build_and_update_without_windows(self):
+        magaya.build(None, self.archive)
+        updated = self.home / "updated.pyz"
+        magaya.build(self.archive, updated)
+        for path in (self.archive, updated):
+            with zipfile.ZipFile(path) as bundle:
+                self.assertIsNone(json.loads(bundle.read("route.json")))
+                self.assertIn("discovery.py", bundle.namelist())
+            with patch("sys.argv", [str(path), "--check"]), patch("builtins.print"):
+                self.assertEqual(magaya.main(), 0)
 
     def test_rebuild_uses_only_validated_routing_data(self):
         previous = self.home / "Windows launcher.pyz"
