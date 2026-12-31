@@ -1,6 +1,8 @@
 __pycache__/
-*.rdp
-*.pyz
+*.[rR][dD][pP]
+*.[pP][yY][zZ]
+*.rdp.*
+*.pyz.*
 route.json
 preferences.json
 .env
@@ -18,3 +20,7 @@ Magaya-Exchange/
 *.png
 *.zip
 *.bundle
+*.pfx
+*.p12
+*.har
+*.pcap*
