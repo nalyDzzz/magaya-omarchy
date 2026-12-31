@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [install.sh, .github/workflows/install.yml]
+    paths: [install.sh, install-local.bash, .github/workflows/install.yml]
 
 permissions:
   contents: read
@@ -17,11 +17,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: shellcheck install.sh
+      - run: shellcheck install.sh install-local.bash
       - name: Install and upgrade as a desktop user inside a disposable Arch container
         run: |
           docker run --rm -i -v "$PWD:/src:ro" archlinux:base bash -eu <<'ARCH'
-          pacman -Syu --noconfirm --needed python sudo
+          pacman -Syu --noconfirm --needed python sudo curl
           useradd -m tester
           echo 'tester ALL=(root) NOPASSWD: /usr/bin/pacman, /usr/bin/install' > /etc/sudoers.d/tester
           chmod 440 /etc/sudoers.d/tester
@@ -31,13 +31,16 @@ jobs:
           python3 -B -c 'from test_magaya import PROFILE; print(PROFILE)' > "$HOME/Downloads/Explorer.rdp"
           cd "$HOME"
           if bash /src/install.sh missing.rdp; then exit 1; fi
-          # Accept pacman's default providers and installation prompt in the container.
-          printf '\n%.0s' {1..25} | bash /src/install.sh
+          # Exercise the public one-liner from an empty directory with a terminal.
+          # Accept the attachment prompt and pacman's defaults in the container.
+          printf '\n%.0s' {1..25} | script -qec 'curl -fsSL https://raw.githubusercontent.com/nalyDzzz/magaya-omarchy/main/install.sh | sh' /dev/null
           app=$HOME/.local/share/magaya-explorer
           test -x "$app/mgdrop"
           test "$(stat -c %a "$app/launcher.pyz")" = 600
           test -f "$HOME/.local/share/applications/magaya-explorer.desktop"
-          test ! -e /usr/lib/freerdp3/libmgview-client.so
+          test -s /usr/lib/freerdp3/libmgview-client.so
+          rm "$HOME/Downloads/Explorer.rdp"
+          printf '\n%.0s' {1..25} | script -qec 'sh -s -- --no-attachments < /src/install.sh' /dev/null
           cp "$app/launcher.pyz" "old launcher.pyz"
           printf '\n%.0s' {1..25} | bash /src/install.sh --attachments "old launcher.pyz"
           test -s /usr/lib/freerdp3/libmgview-client.so
@@ -45,6 +48,6 @@ jobs:
           printf 'invalid\n' > bad.rdp
           if bash /src/install.sh bad.rdp </dev/null; then exit 1; fi
           python3 -I "$app/launcher.pyz" --check
-          test -z "$(find /tmp -maxdepth 1 -name 'magaya-install.*' -print -quit)"
+          test -z "$(find /tmp -maxdepth 1 \( -name 'magaya-install.*' -o -name 'magaya-source.*' \) -print -quit)"
           TEST
           ARCH

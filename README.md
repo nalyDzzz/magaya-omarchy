@@ -14,31 +14,23 @@ Transfer the file privately to Omarchy as `~/Downloads/Explorer.rdp`. The launch
 
 ### 2. Install on Omarchy
 
-Run these commands as your normal desktop user. If you downloaded the [release source ZIP](https://github.com/nalyDzzz/magaya-omarchy/releases/latest), extract the whole folder, open a terminal there and run just the last command.
+Open a terminal in Omarchy as your normal desktop user and run this command. No Git clone is needed.
 
-```bash
-git clone https://github.com/nalyDzzz/magaya-omarchy.git
-cd magaya-omarchy
-bash install.sh --attachments
+```sh
+curl -fsSL https://raw.githubusercontent.com/nalyDzzz/magaya-omarchy/main/install.sh | sh
 ```
 
-The installer looks for `~/Downloads/Explorer.rdp`. If your file is elsewhere, pass its path. Either of these commands works with the corresponding input.
+The installer uses `~/Downloads/Explorer.rdp` on a new machine. If it is missing, enter the path to your trusted `.rdp` or private `.pyz` when prompted. Press **Enter** to include the [attachment add-in](#open-pdfs-excel-workbooks-and-word-documents) or type **n** to skip it. The installer calls sudo for pacman and the system-wide add-in. It does not sign in.
 
-```bash
-bash install.sh --attachments "$HOME/Downloads/My Explorer.rdp"
-bash install.sh --attachments "$HOME/Downloads/Magaya-Omarchy.pyz"
+**To update**, close Magaya and run the same command again. The installer reuses your installed connection before checking Downloads. To select a different profile explicitly, pass it after the options.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nalyDzzz/magaya-omarchy/main/install.sh | sh -s -- --attachments "$HOME/Downloads/My Explorer.rdp"
 ```
 
-**Keep your profile and launcher private.** Restrict access to your input file, for example with `chmod 600 "$HOME/Downloads/Explorer.rdp"`. The installer reads three routing values from your input and builds a private launcher from this checkout. It leaves out the original profile, username and credentials. It never runs code from an input archive.
+**Keep your profile and launcher private.** The build uses only three routing values. It leaves out the username and credentials and never executes code from an input archive.
 
-The script asks for sudo to install missing packages with pacman and, with `--attachments`, to install the [FreeRDP add-in](#open-pdfs-excel-workbooks-and-word-documents) for all users. Omit that flag for a launcher-only install. This leaves any existing add-in in place. The profile check runs offline and installation does not start a session.
-
-To update from a Git clone with your current connection, save your work, close Magaya and run the following in the repository. The installer leaves your desktop settings and keyring alone.
-
-```bash
-git pull --ff-only
-bash install.sh --attachments "$HOME/.local/share/magaya-explorer/launcher.pyz"
-```
+The one-liner executes the [installer from the main branch](https://github.com/nalyDzzz/magaya-omarchy/blob/main/install.sh). It verifies the downloaded files against checksums in that script before running the build. To inspect a release first, download the [source ZIP](https://github.com/nalyDzzz/magaya-omarchy/releases/latest), extract it and run `bash install.sh --attachments` inside that folder. Omit `--attachments` for a local launcher-only install. Skipping the add-in leaves any previously installed copy in place.
 
 ### 3. Choose your integrations and sign in
 
@@ -158,6 +150,8 @@ python -I Magaya-Omarchy.pyz --check
 ```
 
 ## Contributing
+
+After changing a file downloaded by the installer, run `python3 update_checksums.py` and commit the updated `install.sh` with your changes.
 
 Run the offline tests with `python -B -m unittest -v` from the source folder. They use synthetic profiles and a simulated FreeRDP process.
 

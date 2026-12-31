@@ -1,72 +1,88 @@
-#!/usr/bin/env bash
-set -euo pipefail
-
-usage() {
-    cat <<'EOF'
-Usage: bash install.sh [--attachments] [PROFILE.rdp | LAUNCHER.pyz]
-
-Run as your desktop user on Omarchy. The default input is ~/Downloads/Explorer.rdp.
-Only use a trusted Explorer profile or a private launcher you built yourself.
-  --attachments  Build and install the system-wide FreeRDP attachment add-in.
-  -h, --help     Show this help.
-EOF
-}
+#!/bin/sh
+# When piped to sh, read the entire bootstrap before downloading or installing.
+set -eu
 
 fail() {
     printf 'Magaya installer: %s\n' "$*" >&2
     exit 1
 }
 
-attachments=false
-while (( $# )); do
-    case $1 in
-        --attachments) attachments=true ;;
-        -h|--help) usage; exit 0 ;;
-        --) shift; break ;;
-        -*) fail "Unknown option $1. Run bash install.sh --help." ;;
-        *) break ;;
+fetch_source() (
+    cd "$work"
+    cat > SHA256SUMS <<'SUMS'
+2253c46b4d61308c3912547b85fc4108f52ce6d5466327592f8cf2dec633db87  install-local.bash
+a872e250e5cab3dce42b021caf5c792e5bbfae3e6962a14314c13bd8abf8c063  magaya.py
+7cbfb82ee3823fee131b4811c255c7d81118aa908b2edd0a0cf21c4add290ec8  desktop.py
+c7117326e99a0492bd172e3682abadb8a711958a5a2b13092d9b6df1e79d1b07  attachments.py
+ca01ce03e8f9ccab6b1fb634c8e76b37da53f1d8f84ea6f6e6a5cf844ef12437  mgview.c
+1f9486e847f722e1d73bc23195044c65ad83768351ec366a8b6c53f53c40c3ec  mgdrop.c
+563414087c25cb90ddfed56f142c162433f4de5caee9775b25139cfd021ccb5d  magaya-explorer.svg
+7a43bc7747d0633fbd90ff900c9242417c027dbdca05af72da9a70e3518dbe2e  gd_tls_issuing_dv-r1v1.crt
+7bcb0f2f2d1031a6af8d61baa835d2835a3b8bcc26d94a3b048b1655fb81298c  gd_tls_root-r1-cross-g2.crt
+SUMS
+    echo "Downloading Magaya Explorer for Omarchy…"
+    while read -r _ file; do
+        curl -q -fsSL --proto '=https' --retry 2 --max-time 60 \
+            "https://raw.githubusercontent.com/nalyDzzz/magaya-omarchy/main/$file" -o "$file"
+    done < SHA256SUMS
+    sha256sum --check --strict --quiet SHA256SUMS ||
+        fail "Download verification failed. Stop here and retry with a fresh installer."
+)
+
+main() {
+    # A checkout or extracted release already has the complete source.
+    case $0 in
+        install.sh|*/install.sh)
+            exec bash "$(dirname -- "$0")/install-local.bash" "$@" ;;
     esac
-    shift
-done
-(( $# <= 1 )) || fail "Specify one Explorer profile or launcher."
-(( EUID != 0 )) || fail "Run as your desktop user without sudo. The installer calls sudo when needed."
-[[ $OSTYPE == linux* ]] || fail "Use this installer on Omarchy Linux."
-profile=${1:-"$HOME/Downloads/Explorer.rdp"}
-[[ -f $profile && -r $profile ]] || fail "Cannot read $profile. Pass the path to your own Explorer .rdp or .pyz file."
-case ${profile,,} in
-    *.rdp|*.pyz) ;;
-    *) fail "Expected an Explorer .rdp or .pyz file." ;;
-esac
-profile=$(realpath -- "$profile")
-source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-[[ -f $source_dir/magaya.py ]] || fail "Extract or clone the entire repository before running install.sh."
 
-command -v pacman >/dev/null || fail "This installer requires pacman on Omarchy."
-command -v sudo >/dev/null || fail "Install sudo first."
-packages=(python freerdp xorg-xwayland python-gobject gtk4 libadwaita libsecret
-          gnome-keyring papers wl-clipboard gcc libx11)
-if $attachments; then
-    packages+=(pkgconf)
-    echo "Attachment support will install /usr/lib/freerdp3/libmgview-client.so for all users."
-fi
-sudo pacman -S --needed "${packages[@]}"
+    case ${1-} in
+        -h|--help)
+            echo 'Usage: curl -fsSL URL | sh -s -- [--attachments|--no-attachments] [PROFILE.rdp|LAUNCHER.pyz]'
+            return ;;
+    esac
+    [ "$(uname -s)" = Linux ] || fail "Run this in an Omarchy terminal."
+    [ "$(id -u)" != 0 ] || fail "Run as your desktop user without sudo."
+    # The shell's original stdin is the curl pipe. Prompts and pacman need the terminal.
+    [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || fail "Use an interactive terminal or install from the release ZIP."
+    exec </dev/tty
+    mode=ask
+    case ${1-} in
+        --attachments) mode=yes; shift ;;
+        --no-attachments) mode=no; shift ;;
+        -*) fail "Unknown option $1. Use --help for usage." ;;
+    esac
+    [ "$#" -le 1 ] || fail "Specify only one Explorer profile or launcher."
+    if [ "$#" -eq 1 ]; then
+        profile=$1
+    elif [ -f "$HOME/.local/share/magaya-explorer/launcher.pyz" ]; then
+        echo "Updating Magaya Explorer with your current connection."
+        profile=$HOME/.local/share/magaya-explorer/launcher.pyz
+    elif [ -f "$HOME/Downloads/Explorer.rdp" ]; then
+        profile=$HOME/Downloads/Explorer.rdp
+    else
+        printf 'Path to your trusted Explorer .rdp or private .pyz file (no quotes): '
+        IFS= read -r profile
+        case $profile in '~/'*) profile=$HOME/${profile#??} ;; esac
+    fi
+    [ -f "$profile" ] && [ -r "$profile" ] || fail "Cannot read the profile. Check the path and try again."
+    if [ "$mode" = ask ]; then
+        printf 'Install the system-wide FreeRDP add-in for viewing and adding attachments? [Y/n] '
+        IFS= read -r answer
+        case $answer in
+            ''|[Yy]|[Yy][Ee][Ss]) mode=yes ;;
+            [Nn]|[Nn][Oo]) mode=no ;;
+            *) fail "Expected yes or no. No changes made." ;;
+        esac
+    fi
 
-# Keep the private build separate from the checkout and any earlier launcher.
-umask 077
-build=$(mktemp -d /tmp/magaya-install.XXXXXXXX)
-trap 'rm -rf -- "$build"' EXIT
-cd "$build"
-python3 -I "$source_dir/magaya.py" --build "$profile"
-python3 -I Magaya-Omarchy.pyz --check
-command -v xfreerdp3 >/dev/null || fail "The freerdp package must provide xfreerdp3."
+    work=$(mktemp -d /tmp/magaya-source.XXXXXXXX)
+    trap 'rm -rf -- "$work"' EXIT
+    trap 'exit 1' HUP INT TERM
+    fetch_source
+    set -- -- "$profile"
+    if [ "$mode" = yes ]; then set -- --attachments "$@"; fi
+    bash "$work/install-local.bash" "$@"
+}
 
-if $attachments; then
-    flags=$(pkg-config --cflags --libs freerdp3 winpr3)
-    read -r -a freerdp_flags <<< "$flags"
-    cc -shared -pthread -fPIC -O2 -Wall -Wextra "$source_dir/mgview.c" \
-        "${freerdp_flags[@]}" -o libmgview-client.so
-    sudo install -Dm755 libmgview-client.so /usr/lib/freerdp3/libmgview-client.so
-fi
-
-python3 -I Magaya-Omarchy.pyz --install
-echo "Open Magaya Explorer from the application menu. Use Magaya Settings to review sharing before connecting."
+main "$@"
