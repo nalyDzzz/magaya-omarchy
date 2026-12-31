@@ -63,7 +63,7 @@ main() {
     else
         printf 'Path to your trusted Explorer .rdp or private .pyz file (no quotes): '
         IFS= read -r profile
-        case $profile in '~/'*) profile=$HOME/${profile#??} ;; esac
+        case $profile in \~/*) profile=$HOME/${profile#*/} ;; esac
     fi
     [ -f "$profile" ] && [ -r "$profile" ] || fail "Cannot read the profile. Check the path and try again."
     if [ "$mode" = ask ]; then
