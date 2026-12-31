@@ -21,7 +21,7 @@ jobs:
       - name: Install and upgrade as a desktop user inside a disposable Arch container
         run: |
           docker run --rm -i -v "$PWD:/src:ro" archlinux:base bash -eu <<'ARCH'
-          pacman -Syu --noconfirm --needed python sudo curl
+          pacman -Syu --noconfirm --needed python python-pexpect sudo curl
           useradd -m tester
           echo 'tester ALL=(root) NOPASSWD: /usr/bin/pacman, /usr/bin/install' > /etc/sudoers.d/tester
           chmod 440 /etc/sudoers.d/tester
@@ -31,16 +31,27 @@ jobs:
           python3 -B -c 'from test_magaya import PROFILE; print(PROFILE)' > "$HOME/Downloads/Explorer.rdp"
           cd "$HOME"
           if bash /src/install.sh missing.rdp; then exit 1; fi
-          # Exercise the public one-liner from an empty directory with a terminal.
-          # Accept the attachment prompt and pacman's defaults in the container.
-          printf '\n%.0s' {1..25} | script -qec 'curl -fsSL https://raw.githubusercontent.com/nalyDzzz/magaya-omarchy/main/install.sh | sh' /dev/null
+          # Answer the add-in prompt and pacman's defaults as they arrive.
+          terminal() {
+              python3 - "$1" <<'PY'
+          import pexpect, sys
+          child = pexpect.spawn('/bin/sh', ['-c', sys.argv[1]], encoding='utf-8',
+                                codec_errors='replace', timeout=90)
+          child.logfile_read = sys.stdout
+          while child.expect([pexpect.EOF, r'\[Y/n\]', r'Enter a number .*:', r'Enter a selection .*:']):
+              child.sendline('')
+          child.close()
+          assert child.exitstatus == 0
+          PY
+          }
+          terminal 'curl -fsSL https://raw.githubusercontent.com/nalyDzzz/magaya-omarchy/main/install.sh | sh'
           app=$HOME/.local/share/magaya-explorer
           test -x "$app/mgdrop"
           test "$(stat -c %a "$app/launcher.pyz")" = 600
           test -f "$HOME/.local/share/applications/magaya-explorer.desktop"
           test -s /usr/lib/freerdp3/libmgview-client.so
           rm "$HOME/Downloads/Explorer.rdp"
-          printf '\n%.0s' {1..25} | script -qec 'sh -s -- --no-attachments < /src/install.sh' /dev/null
+          terminal 'sh -s -- --no-attachments < /src/install.sh'
           cp "$app/launcher.pyz" "old launcher.pyz"
           printf '\n%.0s' {1..25} | bash /src/install.sh --attachments "old launcher.pyz"
           test -s /usr/lib/freerdp3/libmgview-client.so
